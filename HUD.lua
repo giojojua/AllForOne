@@ -353,9 +353,13 @@ local menuItems = {
 	{ "Game menu", nil, "Interface\\Icons\\INV_Misc_Gear_01", function()
 		if GameMenuFrame:IsShown() then HideUIPanel(GameMenuFrame) else ShowUIPanel(GameMenuFrame) end
 	end },
+	{ "Help", false, "Interface\\Icons\\INV_Misc_QuestionMark", function()
+		if ToggleHelpFrame then ToggleHelpFrame() elseif HelpFrame then ToggleFrame(HelpFrame) end
+	end },
 }
 
 local function KeyLabel(binding)
+	if binding == false then return "" end -- no key for it
 	if not binding then return "ESC" end
 	local key = GetBindingKey(binding)
 	return key and (GetBindingText(key, "KEY_", 1) or key) or ""
