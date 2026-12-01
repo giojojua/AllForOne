@@ -11,6 +11,8 @@ ns.dr = {}         -- guid -> { [category] = { count, reset, icon, active } }
 ns.auras = {}      -- guid -> { [spellName] = { icon, dur, expires, cc, mine, dispel } }
 ns.nameToGUID = {} -- player name (no realm) -> guid
 ns.cdOrder = {}    -- guid -> spell names in display order (icons never change slots)
+ns.ownerOf = {}    -- guid -> { owner guid, class }: kept even when the unit token goes away
+                   -- (stealth, out of sight, target changes), so casts are never lost
 ns.DR_RESET = 18
 
 local tokens = { "player", "party1", "party2", "party3", "party4", "arena1", "arena2", "arena3", "arena4", "arena5" }
@@ -31,12 +33,19 @@ function ns:UpdateUnitMap()
 		local g = UnitGUID(u)
 		if g then
 			ns.unitOf[g] = u
+			local _, c = UnitClass(u)
+			ns.ownerOf[g] = { guid = g, class = c }
 			if UnitIsPlayer(u) then ns.nameToGUID[ShortName(UnitName(u))] = g end
 		end
 	end
 	for pet, owner in pairs(petTokens) do
 		local g = UnitGUID(pet)
-		if g then ns.unitOf[g] = owner end
+		if g then
+			ns.unitOf[g] = owner
+			local og = UnitGUID(owner)
+			local _, c = UnitClass(owner)
+			if og then ns.ownerOf[g] = { guid = og, class = c } end
+		end
 	end
 	ns:Send("UNITMAP")
 end
@@ -176,18 +185,39 @@ end
 ----------------------------------------------------------------------
 -- Combat log
 ----------------------------------------------------------------------
-local function StartCooldown(srcGUID, spellName, spellId)
+-- Who used it: the unit token when we have one, else what we remembered about that GUID,
+-- else the combat log itself (any player: class straight from the GUID)
+local function CooldownOwner(srcGUID, srcFlags)
 	local owner = ns.unitOf[srcGUID]
-	if not owner then return end
-	local ownerGUID = UnitGUID(owner)
+	local g = owner and UnitGUID(owner)
+	if g then return g, select(2, UnitClass(owner)) end
+	local known = ns.ownerOf[srcGUID]
+	if known then return known.guid, known.class end
+	if srcFlags and band(srcFlags, PLAYER_FLAG) > 0 and GetPlayerInfoByGUID then
+		local _, class = GetPlayerInfoByGUID(srcGUID)
+		if class then
+			ns.ownerOf[srcGUID] = { guid = srcGUID, class = class }
+			return srcGUID, class
+		end
+	end
+end
+
+-- fromAura: the buff/debuff showed up but we never saw the cast (out of range, missed event):
+-- start the cooldown only if it isn't already running, so the timer is never restarted
+local function StartCooldown(srcGUID, srcFlags, spellName, spellId, fromAura)
+	local ownerGUID, class = CooldownOwner(srcGUID, srcFlags)
 	if not ownerGUID then return end
 	local now = GetTime()
+	if fromAura then
+		local rec = class and ns.CD[class .. ":" .. spellName] or ns.Racial[spellName]
+		local u = ns.cds[ownerGUID] and ns.cds[ownerGUID][spellName]
+		if not rec or (u and u.start + u.dur > now) then return end
+	end
 	if ns.Trinket[spellName] then
 		ns.trinkets[ownerGUID] = now
 		ns:Send("COOLDOWN", ownerGUID)
 		return
 	end
-	local _, class = UnitClass(owner)
 	ns.cds[ownerGUID] = ns.cds[ownerGUID] or {}
 	-- Preparation / Cold Snap / Readiness: clear what they reset
 	local reset = ns.Resets[spellName]
@@ -357,8 +387,9 @@ ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, srcGUID, srcName, src
 	end
 
 	if event == "SPELL_CAST_SUCCESS" or event == "SPELL_SUMMON" then
-		StartCooldown(srcGUID, spellName, spellId)
+		StartCooldown(srcGUID, srcFlags, spellName, spellId)
 	elseif event == "SPELL_AURA_APPLIED" or event == "SPELL_AURA_REFRESH" then
+		if event == "SPELL_AURA_APPLIED" and spellName then StartCooldown(srcGUID, srcFlags, spellName, spellId, true) end
 		if extra1 == "DEBUFF" then
 			AuraApplied(dstGUID, spellId, spellName, srcGUID == UnitGUID("player"), event == "SPELL_AURA_REFRESH")
 		end
@@ -380,7 +411,7 @@ for _, ev in ipairs({ "PARTY_MEMBERS_CHANGED", "ARENA_OPPONENT_UPDATE", "UNIT_PE
 end
 
 ns:On("PLAYER_ENTERING_WORLD", function()
-	wipe(ns.cds); wipe(ns.trinkets); wipe(ns.dr); wipe(ns.auras); wipe(ns.cdOrder)
+	wipe(ns.cds); wipe(ns.trinkets); wipe(ns.dr); wipe(ns.auras); wipe(ns.cdOrder); wipe(ns.ownerOf)
 	local mine = ns.specs[UnitGUID("player") or ""]
 	wipe(ns.specs)
 	ns:UpdateUnitMap()

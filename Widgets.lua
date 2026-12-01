@@ -156,9 +156,12 @@ function Icon:Set(texture, count, duration, expires, cooldown)
 	if expires and expires > GetTime() then
 		self.expires = expires
 		timed[self] = true
+		self.timer:SetText(ns:FormatTime(expires - GetTime())) -- right away, not on the next tick
 		if cooldown and duration and duration > 0 then
-			self.cd:SetCooldown(expires - duration, duration)
+			-- show first: a Cooldown started while hidden may never draw its sweep on 3.3.5
+			self:Show()
 			self.cd:Show()
+			self.cd:SetCooldown(expires - duration, duration)
 		else
 			self.cd:Hide()
 		end
