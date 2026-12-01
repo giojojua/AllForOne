@@ -93,8 +93,12 @@ local function SetupMinimap()
 
 	-- wheel to zoom, right click for tracking
 	Minimap:EnableMouseWheel(true)
-	Minimap:SetScript("OnMouseWheel", function(_, delta)
-		if delta > 0 then Minimap_ZoomIn() else Minimap_ZoomOut() end
+	-- zoom the map directly: Blizzard's Minimap_ZoomIn / Out click the hidden zoom buttons,
+	-- whose enabled state can get out of step (then one direction stops working)
+	Minimap:SetScript("OnMouseWheel", function(self, delta)
+		local z = (self:GetZoom() or 0) + (delta > 0 and 1 or -1)
+		local top = (self.GetZoomLevels and self:GetZoomLevels() or 6) - 1
+		if z >= 0 and z <= top then self:SetZoom(z) end
 	end)
 	Minimap:SetScript("OnMouseUp", function(self, button)
 		if button == "RightButton" and MiniMapTrackingDropDown then
@@ -712,16 +716,35 @@ local function SetupLinks()
 		eb:HighlightText()
 	end)
 	tinsert(UISpecialFrames, "AllForOneCopyBox") -- Esc closes it
-	-- clicking our link opens the copy box; every other link works as before
-	local orig = SetItemRef
-	SetItemRef = function(link, text, button, ...)
-		if type(link) == "string" and link:find("^afourl:") then
-			pendingURL = link:sub(8)
-			box:Hide()
-			box:Show()
-			return
+	-- Clicking our link opens the copy box; every other link works as before.
+	-- Blizzard's SetItemRef stays untouched: replacing it would taint every chat link click
+	-- (then "Target" in a player name's right-click menu, or /target typed into a whisper
+	-- you opened from a name, gets "blocked from an action"). Our links fall through to the
+	-- link tooltip at the very end of SetItemRef, and only that tooltip's call is wrapped.
+	if ItemRefTooltip and ItemRefTooltip.SetHyperlink then
+		local origSet = ItemRefTooltip.SetHyperlink
+		ItemRefTooltip.SetHyperlink = function(self, link, ...)
+			if type(link) == "string" and link:find("^afourl:") then
+				self:Hide()
+				pendingURL = link:sub(8)
+				box:Hide()
+				box:Show()
+				return
+			end
+			return origSet(self, link, ...)
 		end
-		return orig(link, text, button, ...)
+	end
+	-- shift-click on our link: put the plain address into the chat box (the server won't take
+	-- a link type it doesn't know)
+	if ChatEdit_InsertLink then
+		hooksecurefunc("ChatEdit_InsertLink", function(text)
+			if type(text) ~= "string" or not text:find("|Hafourl:", 1, true) then return end
+			local chatBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+			local t = chatBox and chatBox:GetText()
+			if not t then return end
+			local plain = t:gsub("|c%x%x%x%x%x%x%x%x(|Hafourl:.-|h.-|h)|r", "%1"):gsub("|Hafourl:(.-)|h.-|h", "%1")
+			if plain ~= t then chatBox:SetText(plain) end
+		end)
 	end
 end
 
