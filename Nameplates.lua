@@ -424,6 +424,7 @@ end
 
 -- Casts seen in the combat log, by caster name (for plates we have no unit for)
 logCasts = {}
+ns:On("PLAYER_ENTERING_WORLD", function() wipe(logCasts) end) -- casts we never saw end
 local function Short(n) return n and n:match("^[^-]+") end
 ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, _, srcName, _, _, dstName, _, spellId)
 	if event == "SPELL_CAST_START" then

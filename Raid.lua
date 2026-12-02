@@ -141,6 +141,21 @@ function ns:RaidMenu(btn)
 	ToggleDropDownMenu(1, nil, dropdown, "cursor")
 end
 
+-- left click target, shift + left click focus, right click menu
+local function ClickAttributes(btn)
+	btn:SetAttribute("*type1", "target")
+	btn:SetAttribute("shift-type1", "focus")
+	btn:SetAttribute("*type2", "menu")
+	btn.afoClicks = true
+end
+-- buttons the header made during combat (someone joined mid-fight): set up right after combat
+local function FixClicks()
+	if not header then return end
+	for _, b in ipairs({ header:GetChildren() }) do
+		if b.afoStyled and not b.afoClicks then ClickAttributes(b) end
+	end
+end
+
 local function CreateHeader()
 	header = CreateFrame("Frame", "AllForOneRaid", holder, "SecureGroupHeaderTemplate")
 	header:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
@@ -156,15 +171,17 @@ local function CreateHeader()
 	header:SetAttribute("yOffset", -GAP)
 	header:SetAttribute("columnAnchorPoint", "LEFT")
 	header:SetAttribute("columnSpacing", GAP)
+	-- the same click setup as secure code, so buttons made during combat can click right away
+	header:SetAttribute("initialConfigFunction", [[
+		self:SetAttribute("*type1", "target")
+		self:SetAttribute("shift-type1", "focus")
+		self:SetAttribute("*type2", "menu")
+	]])
 	-- 3.3.5: the header calls this (in Lua) for every new button it creates
 	header.initialConfigFunction = function(btn)
 		if btn.afoStyled then return end
 		btn.afoStyled = true
-		if not InCombatLockdown() then
-			btn:SetAttribute("*type1", "target")
-			btn:SetAttribute("shift-type1", "focus")
-			btn:SetAttribute("*type2", "menu")
-		end
+		if InCombatLockdown() then ns:SafeCall(FixClicks) else ClickAttributes(btn) end
 		btn.menu = function(self) ns:RaidMenu(self) end
 		btn:RegisterForClicks("AnyUp")
 		btn:SetScript("OnEnter", UnitFrame_OnEnter)

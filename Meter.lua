@@ -57,7 +57,15 @@ ns.Meter = M
 ----------------------------------------------------------------------
 local group = {}   -- guid -> { name, class }
 local owner = {}   -- pet / guardian guid -> owner guid
-local function Roster()
+local known, lastHit -- set below
+local function Roster(event)
+	-- new zone: forget pets / guardians and outsiders from the last one (these lists would
+	-- otherwise keep growing all session long in battlegrounds)
+	if event == "PLAYER_ENTERING_WORLD" then
+		wipe(owner)
+		if known then wipe(known) end
+		if lastHit then wipe(lastHit) end
+	end
 	wipe(group)
 	local function Add(u, petU)
 		local g = UnitGUID(u)
@@ -94,7 +102,7 @@ local function Duration(seg)
 	return math.max(1, (seg.stop or GetTime()) - seg.start)
 end
 
-local known = {} -- guid -> { name, class } for anyone on our side seen in the combat log
+known = {} -- guid -> { name, class } for anyone on our side seen in the combat log
 local function Entry(seg, guid)
 	local p = seg.players[guid]
 	if not p then
@@ -125,21 +133,24 @@ local function Begin()
 end
 
 -- amount: what's added; spell: name for the breakdown; crit: counts toward crit %
+local function AddTo(seg, guid, stat, amount, spell, crit, isHit)
+	local p = Entry(seg, guid)
+	p[stat] = p[stat] + amount
+	local s = p.spells[stat][spell]
+	if not s then
+		s = { amount = 0, hits = 0, crits = 0 }
+		p.spells[stat][spell] = s
+	end
+	s.amount = s.amount + amount
+	if isHit ~= false then s.hits = s.hits + 1 end
+	if crit then s.crits = s.crits + 1 end
+end
 local function Add(guid, stat, amount, spell, crit, isHit)
 	if not amount or amount <= 0 then return end
 	Begin()
-	for _, seg in ipairs({ current, overall }) do
-		local p = Entry(seg, guid)
-		p[stat] = p[stat] + amount
-		local s = p.spells[stat][spell]
-		if not s then
-			s = { amount = 0, hits = 0, crits = 0 }
-			p.spells[stat][spell] = s
-		end
-		s.amount = s.amount + amount
-		if isHit ~= false then s.hits = s.hits + 1 end
-		if crit then s.crits = s.crits + 1 end
-	end
+	-- (no table per event: the combat log fires thousands of times a second in battlegrounds)
+	AddTo(current, guid, stat, amount, spell, crit, isHit)
+	AddTo(overall, guid, stat, amount, spell, crit, isHit)
 	dirty = true
 end
 
@@ -226,7 +237,7 @@ local function Victim(guid, flags, name)
 		return guid
 	end
 end
-local lastHit = {} -- group guid -> "Spell (Source)" of the last damage taken (for Deaths)
+lastHit = {} -- group guid -> "Spell (Source)" of the last damage taken (for Deaths)
 
 -- what the meter has seen (hover the title to read it)
 local stats = { events = 0, counted = 0, skipped = 0, lastSkip = nil, lastEventAt = 0, fixes = 0 }
@@ -818,6 +829,24 @@ local function Build()
 	end)
 	M:Update()
 end
+
+-- Overall is saved with the character: without a limit it would collect every battleground
+-- raid member forever (each with a spell list) and the saved file would keep growing, making
+-- log in / out slower. Keep you, your group and the top of the rest (60 in all).
+local KEEP = 60
+ns:On("PLAYER_LOGOUT", function()
+	if not overall or not overall.players then return end
+	local list, me = {}, UnitGUID("player")
+	for guid, p in pairs(overall.players) do
+		-- you and your current group always stay
+		local v = (guid == me or group[guid]) and math.huge or ((p.damage or 0) + (p.heal or 0) + (p.taken or 0) * 0.25)
+		list[#list + 1] = { guid = guid, v = v }
+	end
+	if #list <= KEEP then return end
+	ns:Sort(list, function(a, b) return a.v > b.v end)
+	for i = KEEP + 1, #list do overall.players[list[i].guid] = nil end
+	overall.enemies = {}
+end)
 
 ns:Listen("LOGIN", function()
 	Roster()
