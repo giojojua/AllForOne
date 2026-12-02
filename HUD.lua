@@ -977,6 +977,42 @@ local function StatusBackToLayout()
 	ns:ApplyLayout()
 end
 
+-- DBM (Warmane build) has its own start countdown: a red bar with the time in the middle
+-- (DBM_GoldTimer1, 2...) at the top center, right where our bar goes. Running ones only:
+-- DBM leaves finished timer frames shown and just marks them free.
+local function DBMCountdowns()
+	local list
+	for i = 1, 6 do
+		local f = _G["DBM_GoldTimer" .. i]
+		if not f then break end
+		if f:IsVisible() and not f.isFree and f.time then
+			list = list or {}
+			list[#list + 1] = f
+		end
+	end
+	return list
+end
+
+local function Overlaps(a, b)
+	local al, ar, at, ab = a:GetLeft(), a:GetRight(), a:GetTop(), a:GetBottom()
+	local bl, br, bt, bb = b:GetLeft(), b:GetRight(), b:GetTop(), b:GetBottom()
+	if not (al and ar and at and ab and bl and br and bt and bb) then return false end
+	local as, bs = a:GetEffectiveScale(), b:GetEffectiveScale()
+	return al * as < br * bs and bl * bs < ar * as and ab * as < bt * bs and bb * bs < at * as
+end
+
+-- arenas: our bar stays (map, match time, players alive), so DBM's bar moves just under it
+local function KeepDBMClear(list)
+	local above = status
+	for _, f in ipairs(list) do
+		if Overlaps(f, above) or (above ~= status and Overlaps(f, status)) then
+			f:ClearAllPoints()
+			f:SetPoint("TOP", above, "BOTTOM", 0, -6)
+		end
+		above = f
+	end
+end
+
 local function SetupArena()
 	status = CreateFrame("Frame", nil, ns.root)
 	ns.arenaStatus = status
@@ -1004,7 +1040,13 @@ local function SetupArena()
 		local now = GetTime()
 		-- one countdown only, inside the bar (no second big number on screen)
 		local _, kind = IsInInstance()
-		if gatesAt and gatesAt > now then
+		local dbm = not ns.testing and DBMCountdowns()
+		if dbm and kind == "arena" and status:IsShown() then KeepDBMClear(dbm) end
+		if gatesAt and gatesAt > now and kind == "pvp" and dbm then
+			-- battlegrounds: DBM's bar already counts down the gates; one countdown is enough
+			if status:IsShown() then status:Hide() end
+			StatusBackToLayout()
+		elseif gatesAt and gatesAt > now then
 			local left = ceil(gatesAt - now)
 			status.time:SetText(format("|cfff2b33dGATES %d:%02d|r", floor(left / 60), left % 60))
 			if kind == "pvp" then
