@@ -206,8 +206,12 @@ end
 -- start the cooldown only if it isn't already running, so the timer is never restarted
 local function StartCooldown(srcGUID, srcFlags, spellName, spellId, fromAura)
 	local ownerGUID, class = CooldownOwner(srcGUID, srcFlags)
-	if not ownerGUID then return end
+	if not ownerGUID or not spellName then return end
 	local now = GetTime()
+	-- the same cast can arrive twice (combat log + the unit's own cast event): count it once
+	local last = ns.cds[ownerGUID] and ns.cds[ownerGUID][spellName]
+	if last and now - last.start < 1.5 then return end
+	if ns.Trinket[spellName] and ns.trinkets[ownerGUID] and now - ns.trinkets[ownerGUID] < 1.5 then return end
 	if fromAura then
 		local rec = class and ns.CD[class .. ":" .. spellName] or ns.Racial[spellName]
 		local u = ns.cds[ownerGUID] and ns.cds[ownerGUID][spellName]
@@ -378,6 +382,7 @@ local function AuraRemoved(dstGUID, spellName)
 end
 
 ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags, spellId, spellName, _, extra1)
+	ns.logAt = GetTime()
 	if srcName and srcFlags and band(srcFlags, PLAYER_FLAG) > 0 then ns.nameToGUID[ShortName(srcName)] = srcGUID end
 	if dstName and dstFlags and band(dstFlags, PLAYER_FLAG) > 0 then ns.nameToGUID[ShortName(dstName)] = dstGUID end
 
@@ -404,6 +409,60 @@ ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, srcGUID, srcName, src
 end)
 
 ----------------------------------------------------------------------
+-- Second source: the units' own cast events. Party members, arena enemies and their pets
+-- report finished casts directly, so a cooldown counts even when the combat log misses it.
+----------------------------------------------------------------------
+local CAST_UNITS = {}
+for _, u in ipairs(tokens) do if u ~= "player" then CAST_UNITS[u] = true end end
+for pet, owner in pairs(petTokens) do if owner ~= "player" then CAST_UNITS[pet] = true end end
+
+----------------------------------------------------------------------
+-- 3.3.5 bug: the combat log can stop reaching addons until it's cleared (CombatLogClearEntries).
+-- Then cooldowns, trinkets and DR are all missed. Watch for it all the time, in combat or not:
+--  * someone we track finished a cast but no combat log event came within a second -> stuck
+--  * in combat and not one combat log event for 6 seconds -> stuck
+----------------------------------------------------------------------
+ns.logAt = 0
+local checkFrom, lastFix = nil, 0
+local function InPvP()
+	local _, kind = IsInInstance()
+	return kind == "arena" or kind == "pvp"
+end
+function ns:FixCombatLog(minGap)
+	if not CombatLogClearEntries or GetTime() - lastFix < (minGap or 3) then return end
+	lastFix = GetTime()
+	ns.logFixes = (ns.logFixes or 0) + 1
+	CombatLogClearEntries()
+end
+local watchdog, wdAcc = CreateFrame("Frame"), 0
+watchdog:SetScript("OnUpdate", function(_, e)
+	wdAcc = wdAcc + e
+	if wdAcc < 0.25 then return end
+	wdAcc = 0
+	local ok, err = pcall(function()
+		local now = GetTime()
+		if checkFrom then
+			if ns.logAt >= checkFrom then
+				checkFrom = nil
+			elseif now - checkFrom > 1 then
+				checkFrom = nil
+				ns:FixCombatLog()
+			end
+		end
+		if UnitAffectingCombat("player") and now - ns.logAt > 6 and InPvP() then ns:FixCombatLog(10) end
+	end)
+	if not ok and ns.Report then ns:Report(err) end
+end)
+
+ns:On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, spellName)
+	if not unit or not spellName then return end
+	if (unit == "player" or CAST_UNITS[unit]) and not checkFrom and InPvP() then checkFrom = GetTime() end
+	if not CAST_UNITS[unit] then return end
+	local g = UnitGUID(unit)
+	if g then StartCooldown(g, PLAYER_FLAG, spellName) end
+end)
+
+----------------------------------------------------------------------
 -- Keep the unit map fresh; reset state for every new arena/zone
 ----------------------------------------------------------------------
 for _, ev in ipairs({ "PARTY_MEMBERS_CHANGED", "ARENA_OPPONENT_UPDATE", "UNIT_PET", "PLAYER_TARGET_CHANGED" }) do
@@ -416,6 +475,8 @@ ns:On("PLAYER_ENTERING_WORLD", function()
 	wipe(ns.specs)
 	ns:UpdateUnitMap()
 	UpdatePlayerSpec()
+	-- every arena / battleground starts with a clean, working combat log
+	if InPvP() then ns:FixCombatLog(0) end
 	if mine and not ns.specs[UnitGUID("player")] then ns.specs[UnitGUID("player")] = mine end
 	ns:Send("REFRESH_ALL")
 end)
