@@ -102,25 +102,25 @@ local cdList = {
 	WARRIOR = {
 		{ 6552, 10, true },            -- Pummel
 		{ 5246, 120, true },           -- Intimidating Shout
-		{ 676, 60, true },             -- Disarm
+		{ 676, 60, true, { Protection = 40 } }, -- Disarm (Improved Disarm)
 		{ 23920, 10, true },           -- Spell Reflection
 		{ 46924, 90, "Arms" },         -- Bladestorm
-		{ 12292, 180, "Fury" },        -- Death Wish
+		{ 12292, 180, "Fury", { Fury = 120 } }, -- Death Wish (Intensify Rage)
 		{ 46968, 20, "Protection" },   -- Shockwave
 		{ 12809, 30, "Protection" },   -- Concussion Blow
 		{ 72, 12 },                    -- Shield Bash
 		{ 20252, 15 },                 -- Intercept
 		{ 3411, 30 },                  -- Intervene
-		{ 18499, 30 },                 -- Berserker Rage
+		{ 18499, 30, nil, { Fury = 20 } },  -- Berserker Rage (Intensify Rage)
 		{ 64382, 300 },                -- Shattering Throw
-		{ 1719, 300 },                 -- Recklessness
+		{ 1719, 300, nil, { Fury = 200 } }, -- Recklessness (Intensify Rage)
 		{ 20230, 300 },                -- Retaliation
 		{ 871, 300 },                  -- Shield Wall
 		{ 55694, 180 },                -- Enraged Regeneration
 		{ 57755, 60 },                 -- Heroic Throw
 	},
 	PALADIN = {
-		{ 642, 300, true },            -- Divine Shield
+		{ 642, 300, true, { Protection = 240 } }, -- Divine Shield (Sacred Duty)
 		{ 10308, 40, true },           -- Hammer of Justice
 		{ 1044, 25, true },            -- Hand of Freedom
 		{ 10278, 300, true, { Holy = 180 } }, -- Hand of Protection (Guardian's Favor)
@@ -132,26 +132,26 @@ local cdList = {
 		{ 6940, 120 },                 -- Hand of Sacrifice
 		{ 64205, 120 },                -- Divine Sacrifice
 		{ 20216, 120 },                -- Divine Favor
-		{ 498, 180 },                  -- Divine Protection
+		{ 498, 180, nil, { Protection = 120 } }, -- Divine Protection (Sacred Duty)
 		{ 54428, 60 },                 -- Divine Plea
 		{ 48788, 1200 },               -- Lay on Hands
 	},
 	HUNTER = {
 		{ 19503, 30, true },           -- Scatter Shot
 		{ 19263, 90, true },           -- Deterrence
-		{ 14311, 28, true },           -- Freezing Trap
+		{ 14311, 28, true, { Survival = 24 } }, -- Freezing Trap (Resourcefulness)
 		{ 53271, 60, true },           -- Master's Call
 		{ 34490, 20, "Marksmanship" }, -- Silencing Shot
 		{ 23989, 180, "Marksmanship" },-- Readiness
-		{ 19574, 120, "Beast Mastery" },-- Bestial Wrath
-		{ 19577, 60, "Beast Mastery" },-- Intimidation
+		{ 19574, 120, "Beast Mastery", { ["Beast Mastery"] = 84 } }, -- Bestial Wrath (Longevity)
+		{ 19577, 60, "Beast Mastery", { ["Beast Mastery"] = 42 } }, -- Intimidation (Longevity)
 		{ 49012, 60, "Survival" },     -- Wyvern Sting
-		{ 60192, 28 },                 -- Freezing Arrow
-		{ 13809, 28 },                 -- Frost Trap
-		{ 34600, 28 },                 -- Snake Trap
-		{ 781, 25 },                   -- Disengage
+		{ 60192, 28, nil, { Survival = 24 } },  -- Freezing Arrow
+		{ 13809, 28, nil, { Survival = 24 } },  -- Frost Trap
+		{ 34600, 28, nil, { Survival = 24 } },  -- Snake Trap
+		{ 781, 25, nil, { Survival = 21 } },   -- Disengage (Survival Tactics)
 		{ 5384, 30 },                  -- Feign Death
-		{ 3045, 300 },                 -- Rapid Fire
+		{ 3045, 300, nil, { Marksmanship = 180 } }, -- Rapid Fire (Rapid Killing)
 	},
 	ROGUE = {
 		{ 1766, 10, true },            -- Kick
@@ -172,7 +172,7 @@ local cdList = {
 		{ 14183, 20 },                 -- Premeditation
 	},
 	PRIEST = {
-		{ 10890, 26, true },           -- Psychic Scream
+		{ 10890, 30, true, { Shadow = 26 } }, -- Psychic Scream (Improved Psychic Scream)
 		{ 6346, 180, true },           -- Fear Ward
 		{ 34433, 300, true, { Shadow = 180 } }, -- Shadowfiend (Veiled Shadows)
 		{ 47585, 75, "Shadow" },       -- Dispersion (glyphed)
@@ -231,26 +231,26 @@ local cdList = {
 		{ 11958, 384, "Frost" },       -- Cold Snap
 		{ 42950, 20, "Fire" },         -- Dragon's Breath
 		{ 42945, 30, "Fire" },         -- Blast Wave
-		{ 12043, 120, "Arcane" },      -- Presence of Mind
-		{ 12042, 120, "Arcane" },      -- Arcane Power
-		{ 43039, 30 },                 -- Ice Barrier
+		{ 12043, 120, "Arcane", { Arcane = 84 } }, -- Presence of Mind (Arcane Flows)
+		{ 12042, 120, "Arcane", { Arcane = 84 } }, -- Arcane Power (Arcane Flows)
+		{ 43039, 30, nil, { Frost = 24 } },    -- Ice Barrier (Cold as Ice)
 		{ 12472, 180, nil, { Frost = 144 } },  -- Icy Veins (Ice Floes)
 		{ 33395, 25 },                 -- Freeze (Water Elemental)
 		{ 11129, 120 },                -- Combustion
 		{ 55342, 180 },                -- Mirror Image
-		{ 66, 180 },                   -- Invisibility
-		{ 12051, 240 },                -- Evocation
+		{ 66, 180, nil, { Arcane = 126 } },   -- Invisibility (Arcane Flows)
+		{ 12051, 240, nil, { Arcane = 120 } },  -- Evocation (Arcane Flows)
 	},
 	WARLOCK = {
 		{ 47860, 120, true },          -- Death Coil
 		{ 17928, 32, true },           -- Howl of Terror
 		{ 19647, 24, true },           -- Spell Lock (Felhunter)
 		{ 47847, 20, "Destruction" },  -- Shadowfury
-		{ 47241, 180, "Demonology" },  -- Metamorphosis
+		{ 47241, 180, "Demonology", { Demonology = 126 } }, -- Metamorphosis (Nemesis)
 		{ 47996, 30, "Demonology" },   -- Intercept (Felguard)
 		{ 48020, 30 },                 -- Demonic Circle: Teleport
-		{ 18708, 180 },                -- Fel Domination
-		{ 47193, 60 },                 -- Demonic Empowerment
+		{ 18708, 180, nil, { Demonology = 126 } }, -- Fel Domination (Nemesis)
+		{ 47193, 60, nil, { Demonology = 42 } }, -- Demonic Empowerment (Nemesis)
 		{ 48011, 8 },                  -- Devour Magic
 	},
 	DEATHKNIGHT = {
@@ -283,6 +283,51 @@ local racialList = {
 	{ 58984, 120 },  -- Shadowmeld
 	{ 20572, 120 },  -- Blood Fury
 	{ 26297, 180 },  -- Berserking
+}
+
+-- Party members' talents are read (inspect), so their cooldowns are exact: a cooldown then
+-- starts from its untalented length and the talents below shorten it. Enemies can't be
+-- inspected: they get the usual PvP values for their spec (the numbers in cdList).
+-- Untalented length where it differs from the default above:
+local baseCd = {
+	[26889] = 180, [2094] = 180, [31224] = 90,      -- Vanish, Blind, Cloak of Shadows
+	[14185] = 480, [36554] = 30,                    -- Preparation, Shadowstep
+	[11958] = 480,                                  -- Cold Snap
+	[33206] = 180, [10060] = 120, [14751] = 180,    -- Pain Suppression, Power Infusion, Inner Focus
+	[10308] = 60,                                   -- Hammer of Justice
+	[14311] = 30, [13809] = 30, [60192] = 30, [34600] = 30, -- traps
+}
+-- { talent name (as the game shows it), { spells }, sec = seconds off per rank, or
+--   pct = { % off at rank 1, 2, 3 } }
+local talentList = {
+	{ "Elusiveness", { 26889, 2094 }, sec = 30 },
+	{ "Elusiveness", { 31224 }, sec = 15 },
+	{ "Endurance", { 11305, 26669 }, sec = 30 },
+	{ "Filthy Tricks", { 36554 }, sec = 5 },
+	{ "Filthy Tricks", { 14185 }, sec = 90 },
+	{ "Ice Floes", { 45438, 12472, 42917 }, pct = { 7, 14, 20 } },
+	{ "Cold as Ice", { 11958, 43039 }, pct = { 10, 20 } },
+	{ "Arcane Flows", { 12043, 12042, 66 }, pct = { 15, 30 } },
+	{ "Arcane Flows", { 12051 }, sec = 60 },
+	{ "Veiled Shadows", { 34433 }, sec = 60 },
+	{ "Aspiration", { 14751, 10060, 33206 }, pct = { 10, 20 } },
+	{ "Improved Psychic Scream", { 10890 }, sec = 2 },
+	{ "Guardian's Favor", { 10278 }, sec = 60 },
+	{ "Sanctified Wrath", { 31884 }, sec = 30 },
+	{ "Improved Hammer of Justice", { 10308 }, sec = 10 },
+	{ "Sacred Duty", { 642, 498 }, sec = 30 },
+	{ "Improved Lay on Hands", { 48788 }, sec = 120 },
+	{ "Longevity", { 19574, 19577 }, pct = { 10, 20, 30 } },
+	{ "Resourcefulness", { 14311, 13809, 60192, 34600 }, sec = 2 },
+	{ "Rapid Killing", { 3045 }, sec = 60 },
+	{ "Survival Tactics", { 781 }, sec = 2 },
+	{ "Improved Disarm", { 676 }, sec = 10 },
+	{ "Intensify Rage", { 18499, 1719, 12292 }, pct = { 11, 22, 33 } },
+	{ "Improved Disciplines", { 871, 20230, 1719 }, sec = 30 },
+	{ "Brutal Impact", { 8983 }, sec = 15 },
+	{ "Unholy Command", { 49576 }, sec = 5 },
+	{ "Nemesis", { 47241, 47193, 18708 }, pct = { 10, 20, 30 } },
+	{ "Guardian Totems", { 8177 }, sec = 1 },
 }
 
 -- Spells on one shared cooldown: using any of them starts the others too
@@ -363,6 +408,13 @@ local specList = {
 }
 
 
+-- talent tree names per class (used to check inspected talents belong to that class)
+ns.specNames = {}
+for class, specs in pairs(specList) do
+	ns.specNames[class] = {}
+	for spec in pairs(specs) do ns.specNames[class][spec] = true end
+end
+
 ----------------------------------------------------------------------
 -- Procs shown next to your character
 ----------------------------------------------------------------------
@@ -436,18 +488,29 @@ ns:Listen("LOGIN", function()
 			end
 		end
 	end
+	local byId = {}
 	for class, list in pairs(cdList) do
 		local ordered = {}
 		for _, e in ipairs(list) do
 			local name, icon = Info(e[1])
 			if name then
 				local rec = { name = name, icon = icon, cd = e[2], always = e[3] == true, class = class,
-					spec = type(e[3]) == "string" and e[3] or nil, cdBySpec = e[4] }
+					spec = type(e[3]) == "string" and e[3] or nil, cdBySpec = e[4], base = baseCd[e[1]] }
 				ns.CD[class .. ":" .. name] = rec
 				ordered[#ordered + 1] = rec
+				byId[e[1]] = rec
 			end
 		end
 		ns.classCooldowns[class] = ordered
+	end
+	for _, t in ipairs(talentList) do
+		for _, id in ipairs(t[2]) do
+			local rec = byId[id]
+			if rec then
+				rec.talents = rec.talents or {}
+				rec.talents[#rec.talents + 1] = { talent = t[1], sec = t.sec, pct = t.pct }
+			end
+		end
 	end
 	for _, group in ipairs(shareList) do
 		local names = {}
