@@ -119,9 +119,20 @@ local function OrderFor(guid, class)
 	end
 	local spec = guid and ns.specs[guid]
 	if spec and class and order.spec ~= spec then
+		local old = order.spec
 		order.spec = spec
+		-- the spec was corrected: drop the old spec's talent spells (unless they were really used)
+		if old then
+			local used = ns.cds[guid] or {}
+			for i = #order, 1, -1 do
+				local rec = ns.CD[class .. ":" .. order[i]]
+				if rec and rec.spec and rec.spec[old] and not rec.spec[spec] and not used[order[i]] then
+					table.remove(order, i)
+				end
+			end
+		end
 		for _, rec in ipairs(ns.classCooldowns[class] or {}) do
-			if rec.spec == spec then AddName(order, rec.name) end
+			if rec.spec and rec.spec[spec] then AddName(order, rec.name) end
 		end
 	end
 	return order

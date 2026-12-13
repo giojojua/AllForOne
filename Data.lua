@@ -93,8 +93,9 @@ local ccList = {
 ----------------------------------------------------------------------
 -- Cooldowns tracked on arena and team frames
 -- { spellID, cooldown seconds, when shown, cooldown by spec }
---   when shown: true = always; "Spec" = always once the unit's spec is known to be that one;
---   nothing = appears once used.
+--   when shown: true = always (every player of the class has it); "Spec" or { "Spec", ... } =
+--   once the unit's spec is known to be one of those (talent spells, so a Frost mage never
+--   shows Dragon's Breath); nothing = only after it's been used.
 --   cooldown by spec: talents that shorten it, e.g. { Frost = 240 } (Ice Floes)
 -- Six icons fit under a frame: anything on cooldown is always shown first, the rest fill in.
 ----------------------------------------------------------------------
@@ -137,7 +138,7 @@ local cdList = {
 		{ 48788, 1200 },               -- Lay on Hands
 	},
 	HUNTER = {
-		{ 19503, 30, true },           -- Scatter Shot
+		{ 19503, 30, { "Marksmanship", "Survival" } }, -- Scatter Shot (Marksmanship talent)
 		{ 19263, 90, true },           -- Deterrence
 		{ 14311, 28, true, { Survival = 24 } }, -- Freezing Trap (Resourcefulness)
 		{ 53271, 60, true },           -- Master's Call
@@ -244,7 +245,7 @@ local cdList = {
 	WARLOCK = {
 		{ 47860, 120, true },          -- Death Coil
 		{ 17928, 32, true },           -- Howl of Terror
-		{ 19647, 24, true },           -- Spell Lock (Felhunter)
+		{ 19647, 24, { "Affliction", "Destruction" } }, -- Spell Lock (Felhunter; Demonology has the Felguard)
 		{ 47847, 20, "Destruction" },  -- Shadowfury
 		{ 47241, 180, "Demonology", { Demonology = 126 } }, -- Metamorphosis (Nemesis)
 		{ 47996, 30, "Demonology" },   -- Intercept (Felguard)
@@ -474,6 +475,16 @@ ns.Totems = {
 	["Mana Tide Totem"] = "Interface\\Icons\\Spell_Frost_SummonWaterElemental",
 }
 
+-- "Frost" or { "Marksmanship", "Survival" } -> { Frost = true } / { Marksmanship = true, ... }
+local function SpecSet(v)
+	if type(v) == "string" then return { [v] = true } end
+	if type(v) == "table" then
+		local set = {}
+		for _, n in ipairs(v) do set[n] = true end
+		return set
+	end
+end
+
 local function Info(id)
 	local name, _, icon = GetSpellInfo(id)
 	return name, icon
@@ -495,7 +506,7 @@ ns:Listen("LOGIN", function()
 			local name, icon = Info(e[1])
 			if name then
 				local rec = { name = name, icon = icon, cd = e[2], always = e[3] == true, class = class,
-					spec = type(e[3]) == "string" and e[3] or nil, cdBySpec = e[4], base = baseCd[e[1]] }
+					spec = SpecSet(e[3]), cdBySpec = e[4], base = baseCd[e[1]] }
 				ns.CD[class .. ":" .. name] = rec
 				ordered[#ordered + 1] = rec
 				byId[e[1]] = rec
