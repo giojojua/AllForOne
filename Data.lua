@@ -92,121 +92,185 @@ local ccList = {
 
 ----------------------------------------------------------------------
 -- Cooldowns tracked on arena and team frames
--- { spellID, cooldown seconds, always shown? }
--- "always" spells show from the start; the rest appear once used.
+-- { spellID, cooldown seconds, when shown, cooldown by spec }
+--   when shown: true = always (every player of the class has it); "Spec" or { "Spec", ... } =
+--   once the unit's spec is known to be one of those (talent spells, so a Frost mage never
+--   shows Dragon's Breath); nothing = only after it's been used.
+--   cooldown by spec: talents that shorten it, e.g. { Frost = 240 } (Ice Floes)
+-- Six icons fit under a frame: anything on cooldown is always shown first, the rest fill in.
 ----------------------------------------------------------------------
 local cdList = {
 	WARRIOR = {
-		{ 6552, 10, true },   -- Pummel
-		{ 5246, 120, true },  -- Intimidating Shout
-		{ 676, 60, true },    -- Disarm
-		{ 23920, 10, true },  -- Spell Reflection
-		{ 72, 12 },           -- Shield Bash
-		{ 46924, 90 },        -- Bladestorm
-		{ 64382, 300 },       -- Shattering Throw
-		{ 18499, 30 },        -- Berserker Rage
-		{ 20252, 15 },        -- Intercept
-		{ 871, 300 },         -- Shield Wall
+		{ 6552, 10, true },            -- Pummel
+		{ 5246, 120, true },           -- Intimidating Shout
+		{ 676, 60, true, { Protection = 40 } }, -- Disarm (Improved Disarm)
+		{ 23920, 10, true },           -- Spell Reflection
+		{ 46924, 90, "Arms" },         -- Bladestorm
+		{ 12292, 180, "Fury", { Fury = 120 } }, -- Death Wish (Intensify Rage)
+		{ 46968, 20, "Protection" },   -- Shockwave
+		{ 12809, 30, "Protection" },   -- Concussion Blow
+		{ 72, 12 },                    -- Shield Bash
+		{ 20252, 15 },                 -- Intercept
+		{ 3411, 30 },                  -- Intervene
+		{ 18499, 30, nil, { Fury = 20 } },  -- Berserker Rage (Intensify Rage)
+		{ 64382, 300 },                -- Shattering Throw
+		{ 1719, 300, nil, { Fury = 200 } }, -- Recklessness (Intensify Rage)
+		{ 20230, 300 },                -- Retaliation
+		{ 871, 300 },                  -- Shield Wall
+		{ 55694, 180 },                -- Enraged Regeneration
+		{ 57755, 60 },                 -- Heroic Throw
 	},
 	PALADIN = {
-		{ 642, 300, true },   -- Divine Shield
-		{ 10308, 40, true },  -- Hammer of Justice
-		{ 1044, 25, true },   -- Hand of Freedom
-		{ 10278, 300, true }, -- Hand of Protection
-		{ 64205, 120 },       -- Divine Sacrifice
-		{ 20066, 60 },        -- Repentance
-		{ 31821, 120 },       -- Aura Mastery
-		{ 31884, 180 },       -- Avenging Wrath
-		{ 498, 180 },         -- Divine Protection
+		{ 642, 300, true, { Protection = 240 } }, -- Divine Shield (Sacred Duty)
+		{ 10308, 40, true },           -- Hammer of Justice
+		{ 1044, 25, true },            -- Hand of Freedom
+		{ 10278, 300, true, { Holy = 180 } }, -- Hand of Protection (Guardian's Favor)
+		{ 31821, 120, "Holy" },        -- Aura Mastery
+		{ 31842, 180, "Holy" },        -- Divine Illumination
+		{ 20066, 60, "Retribution" },  -- Repentance
+		{ 31884, 180, "Retribution", { Retribution = 120 } }, -- Avenging Wrath (Sanctified Wrath)
+		{ 48827, 30, "Protection" },   -- Avenger's Shield
+		{ 6940, 120 },                 -- Hand of Sacrifice
+		{ 64205, 120 },                -- Divine Sacrifice
+		{ 20216, 120 },                -- Divine Favor
+		{ 498, 180, nil, { Protection = 120 } }, -- Divine Protection (Sacred Duty)
+		{ 54428, 60 },                 -- Divine Plea
+		{ 48788, 1200 },               -- Lay on Hands
 	},
 	HUNTER = {
-		{ 19503, 30, true },  -- Scatter Shot
-		{ 19263, 90, true },  -- Deterrence
-		{ 14311, 28, true },  -- Freezing Trap
-		{ 53271, 60, true },  -- Master's Call
-		{ 34490, 20 },        -- Silencing Shot
-		{ 19574, 120 },       -- Bestial Wrath
-		{ 49012, 60 },        -- Wyvern Sting
-		{ 60192, 28 },        -- Freezing Arrow
+		{ 19503, 30, { "Marksmanship", "Survival" } }, -- Scatter Shot (Marksmanship talent)
+		{ 19263, 90, true },           -- Deterrence
+		{ 14311, 28, true, { Survival = 24 } }, -- Freezing Trap (Resourcefulness)
+		{ 53271, 60, true },           -- Master's Call
+		{ 34490, 20, "Marksmanship" }, -- Silencing Shot
+		{ 23989, 180, "Marksmanship" },-- Readiness
+		{ 19574, 120, "Beast Mastery", { ["Beast Mastery"] = 84 } }, -- Bestial Wrath (Longevity)
+		{ 19577, 60, "Beast Mastery", { ["Beast Mastery"] = 42 } }, -- Intimidation (Longevity)
+		{ 49012, 60, "Survival" },     -- Wyvern Sting
+		{ 60192, 28, nil, { Survival = 24 } },  -- Freezing Arrow
+		{ 13809, 28, nil, { Survival = 24 } },  -- Frost Trap
+		{ 34600, 28, nil, { Survival = 24 } },  -- Snake Trap
+		{ 781, 25, nil, { Survival = 21 } },   -- Disengage (Survival Tactics)
+		{ 5384, 30 },                  -- Feign Death
+		{ 3045, 300, nil, { Marksmanship = 180 } }, -- Rapid Fire (Rapid Killing)
 	},
 	ROGUE = {
-		{ 1766, 10, true },   -- Kick
-		{ 2094, 120, true },  -- Blind
-		{ 31224, 90, true },  -- Cloak of Shadows
-		{ 26889, 120, true }, -- Vanish
-		{ 8643, 20 },         -- Kidney Shot
-		{ 36554, 20 },        -- Shadowstep
-		{ 14185, 300 },       -- Preparation
-		{ 26669, 180 },       -- Evasion
-		{ 51722, 60 },        -- Dismantle
-		{ 51713, 60 },        -- Shadow Dance
+		{ 1766, 10, true },            -- Kick
+		{ 2094, 120, true },           -- Blind
+		{ 31224, 60, true },           -- Cloak of Shadows (Elusiveness)
+		{ 26889, 120, true },          -- Vanish
+		{ 36554, 20, "Subtlety" },     -- Shadowstep
+		{ 51713, 60, "Subtlety" },     -- Shadow Dance
+		{ 13750, 180, "Combat" },      -- Adrenaline Rush
+		{ 51690, 120, "Combat" },      -- Killing Spree
+		{ 14177, 180, "Assassination" },-- Cold Blood
+		{ 8643, 20 },                  -- Kidney Shot
+		{ 51722, 60 },                 -- Dismantle
+		{ 26669, 180, nil, { Combat = 120 } }, -- Evasion (Endurance)
+		{ 11305, 180, nil, { Combat = 120 } }, -- Sprint (Endurance)
+		{ 14185, 300 },                -- Preparation
+		{ 13877, 120 },                -- Blade Flurry
+		{ 14183, 20 },                 -- Premeditation
 	},
 	PRIEST = {
-		{ 10890, 26, true },  -- Psychic Scream
-		{ 6346, 180, true },  -- Fear Ward
-		{ 34433, 300, true }, -- Shadowfiend
-		{ 33206, 144 },       -- Pain Suppression
-		{ 47585, 120 },       -- Dispersion
-		{ 15487, 45 },        -- Silence
-		{ 64044, 120 },       -- Psychic Horror
-		{ 47788, 180 },       -- Guardian Spirit
-		{ 10060, 120 },       -- Power Infusion
+		{ 10890, 30, true, { Shadow = 26 } }, -- Psychic Scream (Improved Psychic Scream)
+		{ 6346, 180, true },           -- Fear Ward
+		{ 34433, 300, true, { Shadow = 180 } }, -- Shadowfiend (Veiled Shadows)
+		{ 47585, 75, "Shadow" },       -- Dispersion (glyphed)
+		{ 64044, 120, "Shadow" },      -- Psychic Horror
+		{ 15487, 45, "Shadow" },       -- Silence
+		{ 33206, 144, "Discipline" },  -- Pain Suppression
+		{ 10060, 96, "Discipline" },   -- Power Infusion (Aspiration)
+		{ 47788, 180, "Holy" },        -- Guardian Spirit
+		{ 14751, 144 },                -- Inner Focus
+		{ 64901, 360 },                -- Hymn of Hope
+		{ 64843, 480 },                -- Divine Hymn
+		{ 48173, 120 },                -- Desperate Prayer
 	},
 	DRUID = {
-		{ 29166, 180, true }, -- Innervate
-		{ 22812, 60, true },  -- Barkskin
-		{ 8983, 60, true },   -- Bash
-		{ 17116, 180 },       -- Nature's Swiftness
-		{ 16979, 15 },        -- Feral Charge - Bear
-		{ 49376, 30 },        -- Feral Charge - Cat
-		{ 50334, 180 },       -- Berserk
-		{ 61336, 180 },       -- Survival Instincts
-		{ 61384, 20 },        -- Typhoon
-		{ 53201, 90 },        -- Starfall
+		{ 29166, 180, true },          -- Innervate
+		{ 22812, 60, true },           -- Barkskin
+		{ 8983, 60, true, { Feral = 30 } }, -- Bash (Brutal Impact)
+		{ 17116, 180, "Restoration" }, -- Nature's Swiftness
+		{ 53312, 60, "Restoration" },  -- Nature's Grasp
+		{ 49376, 30, "Feral" },        -- Feral Charge - Cat
+		{ 50334, 180, "Feral" },       -- Berserk
+		{ 61336, 180, "Feral" },       -- Survival Instincts
+		{ 61384, 20, "Balance" },      -- Typhoon
+		{ 53201, 90, "Balance" },      -- Starfall
+		{ 33831, 180, "Balance" },     -- Force of Nature
+		{ 16979, 15 },                 -- Feral Charge - Bear
+		{ 49802, 10 },                 -- Maim
+		{ 33357, 180 },                -- Dash
+		{ 22842, 180 },                -- Frenzied Regeneration
+		{ 48447, 480 },                -- Tranquility
 	},
 	SHAMAN = {
-		{ 57994, 6, true },   -- Wind Shear
-		{ 8177, 15, true },   -- Grounding Totem
-		{ 51514, 45, true },  -- Hex
-		{ 16188, 120 },       -- Nature's Swiftness
-		{ 30823, 60 },        -- Shamanistic Rage
-		{ 51533, 180 },       -- Feral Spirit
-		{ 59159, 35 },        -- Thunderstorm
-		{ 16190, 300 },       -- Mana Tide Totem
+		{ 57994, 6, true },            -- Wind Shear
+		{ 8177, 15, true },            -- Grounding Totem
+		{ 51514, 45, true },           -- Hex
+		{ 16188, 120, "Restoration" }, -- Nature's Swiftness
+		{ 16190, 300, "Restoration" }, -- Mana Tide Totem
+		{ 55198, 180, "Restoration" }, -- Tidal Force
+		{ 30823, 60, "Enhancement" },  -- Shamanistic Rage
+		{ 51533, 180, "Enhancement" }, -- Feral Spirit
+		{ 59159, 35, "Elemental" },    -- Thunderstorm (glyphed)
+		{ 16166, 180, "Elemental" },   -- Elemental Mastery
+		{ 32182, 300 },                -- Heroism
+		{ 2825, 300 },                 -- Bloodlust
+		{ 2484, 15 },                  -- Earthbind Totem
+		{ 58582, 30 },                 -- Stoneclaw Totem
+		{ 2894, 600 },                 -- Fire Elemental Totem
+		{ 2062, 600 },                 -- Earth Elemental Totem
 	},
 	MAGE = {
-		{ 2139, 24, true },   -- Counterspell
-		{ 45438, 300, true }, -- Ice Block
-		{ 1953, 15, true },   -- Blink
-		{ 42917, 20, true },  -- Frost Nova
-		{ 44572, 30 },        -- Deep Freeze
-		{ 11958, 384 },       -- Cold Snap
-		{ 43039, 30 },        -- Ice Barrier
-		{ 12051, 240 },       -- Evocation
-		{ 42950, 20 },        -- Dragon's Breath
-		{ 55342, 180 },       -- Mirror Image
-		{ 12043, 120 },       -- Presence of Mind
+		{ 2139, 24, true },            -- Counterspell
+		{ 45438, 300, true, { Frost = 240 } }, -- Ice Block (Ice Floes)
+		{ 1953, 15, true },            -- Blink
+		{ 42917, 25, true, { Frost = 20 } },   -- Frost Nova (Ice Floes)
+		{ 44572, 30, "Frost" },        -- Deep Freeze
+		{ 11958, 384, "Frost" },       -- Cold Snap
+		{ 42950, 20, "Fire" },         -- Dragon's Breath
+		{ 42945, 30, "Fire" },         -- Blast Wave
+		{ 12043, 120, "Arcane", { Arcane = 84 } }, -- Presence of Mind (Arcane Flows)
+		{ 12042, 120, "Arcane", { Arcane = 84 } }, -- Arcane Power (Arcane Flows)
+		{ 43039, 30, nil, { Frost = 24 } },    -- Ice Barrier (Cold as Ice)
+		{ 12472, 180, nil, { Frost = 144 } },  -- Icy Veins (Ice Floes)
+		{ 33395, 25 },                 -- Freeze (Water Elemental)
+		{ 11129, 120 },                -- Combustion
+		{ 55342, 180 },                -- Mirror Image
+		{ 66, 180, nil, { Arcane = 126 } },   -- Invisibility (Arcane Flows)
+		{ 12051, 240, nil, { Arcane = 120 } },  -- Evocation (Arcane Flows)
 	},
 	WARLOCK = {
-		{ 47860, 120, true }, -- Death Coil
-		{ 17928, 32, true },  -- Howl of Terror
-		{ 19647, 24, true },  -- Spell Lock (Felhunter)
-		{ 47847, 20 },        -- Shadowfury
-		{ 48020, 30 },        -- Demonic Circle: Teleport
-		{ 47241, 180 },       -- Metamorphosis
-		{ 48011, 8 },         -- Devour Magic
+		{ 47860, 120, true },          -- Death Coil
+		{ 17928, 32, true },           -- Howl of Terror
+		{ 19647, 24, { "Affliction", "Destruction" } }, -- Spell Lock (Felhunter; Demonology has the Felguard)
+		{ 47847, 20, "Destruction" },  -- Shadowfury
+		{ 47241, 180, "Demonology", { Demonology = 126 } }, -- Metamorphosis (Nemesis)
+		{ 47996, 30, "Demonology" },   -- Intercept (Felguard)
+		{ 48020, 30 },                 -- Demonic Circle: Teleport
+		{ 18708, 180, nil, { Demonology = 126 } }, -- Fel Domination (Nemesis)
+		{ 47193, 60, nil, { Demonology = 42 } }, -- Demonic Empowerment (Nemesis)
+		{ 48011, 8 },                  -- Devour Magic
 	},
 	DEATHKNIGHT = {
-		{ 47528, 10, true },  -- Mind Freeze
-		{ 47476, 120, true }, -- Strangulate
-		{ 48707, 45, true },  -- Anti-Magic Shell
-		{ 48792, 120, true }, -- Icebound Fortitude
-		{ 49039, 120 },       -- Lichborne
-		{ 49576, 25 },        -- Death Grip
-		{ 49203, 60 },        -- Hungering Cold
-		{ 47481, 60 },        -- Gnaw (Ghoul)
-		{ 49206, 180 },       -- Summon Gargoyle
-		{ 51052, 120 },       -- Anti-Magic Zone
+		{ 47528, 10, true },           -- Mind Freeze
+		{ 47476, 120, true },          -- Strangulate
+		{ 48707, 45, true },           -- Anti-Magic Shell
+		{ 48792, 120, true },          -- Icebound Fortitude
+		{ 49576, 35, true, { Unholy = 25 } }, -- Death Grip (Unholy Command)
+		{ 49203, 60, "Frost" },        -- Hungering Cold
+		{ 49206, 180, "Unholy" },      -- Summon Gargoyle
+		{ 49028, 90, "Blood" },        -- Dancing Rune Weapon
+		{ 49039, 120 },                -- Lichborne
+		{ 51271, 60 },                 -- Unbreakable Armor
+		{ 51052, 120 },                -- Anti-Magic Zone
+		{ 47481, 60 },                 -- Gnaw (Ghoul)
+		{ 55233, 60 },                 -- Vampiric Blood
+		{ 49222, 60 },                 -- Bone Shield
+		{ 48743, 120 },                -- Death Pact
+		{ 47568, 300 },                -- Empower Rune Weapon
 	},
 }
 
@@ -218,6 +282,58 @@ local racialList = {
 	{ 20549, 120 },  -- War Stomp
 	{ 28730, 120 },  -- Arcane Torrent
 	{ 58984, 120 },  -- Shadowmeld
+	{ 20572, 120 },  -- Blood Fury
+	{ 26297, 180 },  -- Berserking
+}
+
+-- Party members' talents are read (inspect), so their cooldowns are exact: a cooldown then
+-- starts from its untalented length and the talents below shorten it. Enemies can't be
+-- inspected: they get the usual PvP values for their spec (the numbers in cdList).
+-- Untalented length where it differs from the default above:
+local baseCd = {
+	[26889] = 180, [2094] = 180, [31224] = 90,      -- Vanish, Blind, Cloak of Shadows
+	[14185] = 480, [36554] = 30,                    -- Preparation, Shadowstep
+	[11958] = 480,                                  -- Cold Snap
+	[33206] = 180, [10060] = 120, [14751] = 180,    -- Pain Suppression, Power Infusion, Inner Focus
+	[10308] = 60,                                   -- Hammer of Justice
+	[14311] = 30, [13809] = 30, [60192] = 30, [34600] = 30, -- traps
+}
+-- { talent name (as the game shows it), { spells }, sec = seconds off per rank, or
+--   pct = { % off at rank 1, 2, 3 } }
+local talentList = {
+	{ "Elusiveness", { 26889, 2094 }, sec = 30 },
+	{ "Elusiveness", { 31224 }, sec = 15 },
+	{ "Endurance", { 11305, 26669 }, sec = 30 },
+	{ "Filthy Tricks", { 36554 }, sec = 5 },
+	{ "Filthy Tricks", { 14185 }, sec = 90 },
+	{ "Ice Floes", { 45438, 12472, 42917 }, pct = { 7, 14, 20 } },
+	{ "Cold as Ice", { 11958, 43039 }, pct = { 10, 20 } },
+	{ "Arcane Flows", { 12043, 12042, 66 }, pct = { 15, 30 } },
+	{ "Arcane Flows", { 12051 }, sec = 60 },
+	{ "Veiled Shadows", { 34433 }, sec = 60 },
+	{ "Aspiration", { 14751, 10060, 33206 }, pct = { 10, 20 } },
+	{ "Improved Psychic Scream", { 10890 }, sec = 2 },
+	{ "Guardian's Favor", { 10278 }, sec = 60 },
+	{ "Sanctified Wrath", { 31884 }, sec = 30 },
+	{ "Improved Hammer of Justice", { 10308 }, sec = 10 },
+	{ "Sacred Duty", { 642, 498 }, sec = 30 },
+	{ "Improved Lay on Hands", { 48788 }, sec = 120 },
+	{ "Longevity", { 19574, 19577 }, pct = { 10, 20, 30 } },
+	{ "Resourcefulness", { 14311, 13809, 60192, 34600 }, sec = 2 },
+	{ "Rapid Killing", { 3045 }, sec = 60 },
+	{ "Survival Tactics", { 781 }, sec = 2 },
+	{ "Improved Disarm", { 676 }, sec = 10 },
+	{ "Intensify Rage", { 18499, 1719, 12292 }, pct = { 11, 22, 33 } },
+	{ "Improved Disciplines", { 871, 20230, 1719 }, sec = 30 },
+	{ "Brutal Impact", { 8983 }, sec = 15 },
+	{ "Unholy Command", { 49576 }, sec = 5 },
+	{ "Nemesis", { 47241, 47193, 18708 }, pct = { 10, 20, 30 } },
+	{ "Guardian Totems", { 8177 }, sec = 1 },
+}
+
+-- Spells on one shared cooldown: using any of them starts the others too
+local shareList = {
+	{ 14311, 13809, 60192 }, -- Freezing Trap, Frost Trap, Freezing Arrow
 }
 
 -- Spells that reset other cooldowns: { reset spell, list of spells it resets } ("all" = every tracked cooldown of that class)
@@ -293,6 +409,13 @@ local specList = {
 }
 
 
+-- talent tree names per class (used to check inspected talents belong to that class)
+ns.specNames = {}
+for class, specs in pairs(specList) do
+	ns.specNames[class] = {}
+	for spec in pairs(specs) do ns.specNames[class][spec] = true end
+end
+
 ----------------------------------------------------------------------
 -- Procs shown next to your character
 ----------------------------------------------------------------------
@@ -314,6 +437,7 @@ local procSuggestions = {
 -- Build name-keyed lookups (runs at login, when spell names are known)
 ----------------------------------------------------------------------
 ns.CC, ns.CD, ns.Racial, ns.Spec, ns.ProcSuggest, ns.Trinket, ns.Resets = {}, {}, {}, {}, {}, {}, {}
+ns.Shares = {}          -- spell name -> names of every spell on that shared cooldown
 ns.classCooldowns = {}  -- class -> ordered list of cooldown records
 
 -- Shaman totems: the totem NPC has the same name as the spell that drops it, so the
@@ -351,6 +475,16 @@ ns.Totems = {
 	["Mana Tide Totem"] = "Interface\\Icons\\Spell_Frost_SummonWaterElemental",
 }
 
+-- "Frost" or { "Marksmanship", "Survival" } -> { Frost = true } / { Marksmanship = true, ... }
+local function SpecSet(v)
+	if type(v) == "string" then return { [v] = true } end
+	if type(v) == "table" then
+		local set = {}
+		for _, n in ipairs(v) do set[n] = true end
+		return set
+	end
+end
+
 local function Info(id)
 	local name, _, icon = GetSpellInfo(id)
 	return name, icon
@@ -365,17 +499,37 @@ ns:Listen("LOGIN", function()
 			end
 		end
 	end
+	local byId = {}
 	for class, list in pairs(cdList) do
 		local ordered = {}
 		for _, e in ipairs(list) do
 			local name, icon = Info(e[1])
 			if name then
-				local rec = { name = name, icon = icon, cd = e[2], always = e[3] or false, class = class }
+				local rec = { name = name, icon = icon, cd = e[2], always = e[3] == true, class = class,
+					spec = SpecSet(e[3]), cdBySpec = e[4], base = baseCd[e[1]] }
 				ns.CD[class .. ":" .. name] = rec
 				ordered[#ordered + 1] = rec
+				byId[e[1]] = rec
 			end
 		end
 		ns.classCooldowns[class] = ordered
+	end
+	for _, t in ipairs(talentList) do
+		for _, id in ipairs(t[2]) do
+			local rec = byId[id]
+			if rec then
+				rec.talents = rec.talents or {}
+				rec.talents[#rec.talents + 1] = { talent = t[1], sec = t.sec, pct = t.pct }
+			end
+		end
+	end
+	for _, group in ipairs(shareList) do
+		local names = {}
+		for _, id in ipairs(group) do
+			local name = Info(id)
+			if name then names[#names + 1] = name end
+		end
+		for _, n in ipairs(names) do ns.Shares[n] = names end
 	end
 	for _, e in ipairs(racialList) do
 		local name, icon = Info(e[1])

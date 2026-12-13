@@ -11,6 +11,7 @@ ns.dr = {}         -- guid -> { [category] = { count, reset, icon, active } }
 ns.auras = {}      -- guid -> { [spellName] = { icon, dur, expires, cc, mine, dispel } }
 ns.nameToGUID = {} -- player name (no realm) -> guid
 ns.cdOrder = {}    -- guid -> spell names in display order (icons never change slots)
+ns.talents = {}    -- guid -> { [talent name] = rank, spec = ... } for inspected party members
 ns.ownerOf = {}    -- guid -> { owner guid, class }: kept even when the unit token goes away
                    -- (stealth, out of sight, target changes), so casts are never lost
 ns.DR_RESET = 18
@@ -88,26 +89,113 @@ end
 ----------------------------------------------------------------------
 -- Getters used by frames and nameplates
 ----------------------------------------------------------------------
--- Display order for a unit: its class's "always" spells first, then other cooldowns
--- in the order they were first used. Existing icons never move.
-local function OrderFor(guid, class)
-	local order = ns.cdOrder[guid]
-	if not order then
-		order = {}
-		for _, rec in ipairs(class and ns.classCooldowns[class] or {}) do
-			if rec.always then order[#order + 1] = rec.name end
-		end
-		ns.cdOrder[guid] = order
-	end
-	return order
-end
-
-function ns:NoteCooldownUsed(guid, class, name)
-	local order = OrderFor(guid, class)
+-- Display order for a unit: its class's "always" spells first, then its spec's spells once
+-- the spec is known, then other cooldowns in the order they were first used.
+local function AddName(order, name)
 	for _, n in ipairs(order) do
 		if n == name then return end
 	end
 	order[#order + 1] = name
+end
+local function OrderFor(guid, class)
+	local order = ns.cdOrder[guid]
+	if not order then
+		order = { hasClass = class ~= nil }
+		for _, rec in ipairs(class and ns.classCooldowns[class] or {}) do
+			if rec.always then order[#order + 1] = rec.name end
+		end
+		ns.cdOrder[guid] = order
+	elseif class and not order.hasClass then
+		-- made before the class was known: put the class's spells in front now
+		order.hasClass = true
+		local i = 1
+		for _, rec in ipairs(ns.classCooldowns[class] or {}) do
+			if rec.always then
+				local found
+				for _, n in ipairs(order) do if n == rec.name then found = true break end end
+				if not found then table.insert(order, i, rec.name); i = i + 1 end
+			end
+		end
+	end
+	local spec = guid and ns.specs[guid]
+	if spec and class and order.spec ~= spec then
+		local old = order.spec
+		order.spec = spec
+		-- the spec was corrected: drop the old spec's talent spells (unless they were really used)
+		if old then
+			local used = ns.cds[guid] or {}
+			for i = #order, 1, -1 do
+				local rec = ns.CD[class .. ":" .. order[i]]
+				if rec and rec.spec and rec.spec[old] and not rec.spec[spec] and not used[order[i]] then
+					table.remove(order, i)
+				end
+			end
+		end
+		for _, rec in ipairs(ns.classCooldowns[class] or {}) do
+			if rec.spec and rec.spec[spec] then AddName(order, rec.name) end
+		end
+	end
+	return order
+end
+
+-- Cooldown length for this unit. Party members (talents read by inspecting them): exact,
+-- from the untalented length minus their talents. Others: the usual value for their spec.
+local function Duration(rec, guid)
+	local t = guid and ns.talents[guid]
+	if t then
+		local d = rec.base or rec.cd
+		for _, m in ipairs(rec.talents or {}) do
+			local rank = t[m.talent]
+			if rank and rank > 0 then
+				if m.sec then
+					d = d - m.sec * rank
+				elseif m.pct then
+					d = d * (1 - (m.pct[rank] or m.pct[#m.pct]) / 100)
+				end
+			end
+		end
+		return d
+	end
+	local spec = guid and ns.specs[guid]
+	return (spec and rec.cdBySpec and rec.cdBySpec[spec]) or rec.cd
+end
+ns.CooldownLength = Duration
+
+-- Spec or talents learned after a cooldown started: give the running timers their real length
+local function Retime(guid)
+	local list = guid and ns.cds[guid]
+	local known = guid and ns.ownerOf[guid]
+	local class = known and known.class
+	if not list then return end
+	for name, u in pairs(list) do
+		local rec = (class and ns.CD[class .. ":" .. name]) or ns.Racial[name]
+		if rec then u.dur = Duration(rec, guid) end
+	end
+	ns:Send("COOLDOWN", guid)
+end
+
+-- More cooldowns than icons: everything on cooldown stays visible, ready ones fill the rest
+-- (in their usual order)
+local function Fit(all, max)
+	if #all <= max then return all end
+	local busy = 0
+	for _, e in ipairs(all) do if e.start then busy = busy + 1 end end
+	local room = math.max(0, max - busy)
+	local out = {}
+	for _, e in ipairs(all) do
+		if e.start then
+			out[#out + 1] = e
+		elseif room > 0 then
+			out[#out + 1] = e
+			room = room - 1
+		end
+		if #out >= max then break end
+	end
+	return out
+end
+
+function ns:NoteCooldownUsed(guid, class, name)
+	AddName(OrderFor(guid, class), name)
 end
 
 -- Your own cooldowns: exact, straight from the game, only spells you know
@@ -118,10 +206,9 @@ local function OwnCooldowns(class, max)
 			local start, duration = GetSpellCooldown(rec.name)
 			local active = start and start > 0 and duration and duration > 1.5
 			out[#out + 1] = { icon = rec.icon, start = active and start or nil, dur = active and duration or nil }
-			if #out >= max then break end
 		end
 	end
-	return out
+	return Fit(out, max)
 end
 
 -- Cooldowns to show under a unit's frame
@@ -137,10 +224,9 @@ function ns:GetCooldowns(guid, class, max, unit)
 			local u = used[name]
 			local active = u and (u.start + u.dur > now)
 			out[#out + 1] = { icon = rec.icon, start = active and u.start or nil, dur = active and u.dur or nil }
-			if #out >= max then break end
 		end
 	end
-	return out
+	return Fit(out, max)
 end
 
 function ns:GetDR(guid)
@@ -232,8 +318,16 @@ local function StartCooldown(srcGUID, srcFlags, spellName, spellId, fromAura)
 	end
 	local rec = class and ns.CD[class .. ":" .. spellName] or ns.Racial[spellName]
 	if rec then
-		ns.cds[ownerGUID][spellName] = { start = now, dur = rec.cd, icon = rec.icon }
+		ns.cds[ownerGUID][spellName] = { start = now, dur = Duration(rec, ownerGUID), icon = rec.icon }
 		ns:NoteCooldownUsed(ownerGUID, class, spellName)
+		-- shared cooldowns (frost traps): the others are blocked just as long
+		for _, other in ipairs(ns.Shares[spellName] or {}) do
+			local r2 = other ~= spellName and class and ns.CD[class .. ":" .. other]
+			local cur = r2 and ns.cds[ownerGUID][other]
+			if r2 and not (cur and cur.start + cur.dur > now + Duration(r2, ownerGUID)) then
+				ns.cds[ownerGUID][other] = { start = now, dur = Duration(r2, ownerGUID), icon = r2.icon }
+			end
+		end
 	end
 	if rec or reset then ns:Send("COOLDOWN", ownerGUID) end
 	ns:NoteSpec(ownerGUID, class, spellName)
@@ -245,7 +339,9 @@ function ns:NoteSpec(guid, class, spellName)
 	if not spec then return end
 	if not class and GetPlayerInfoByGUID then class = select(2, GetPlayerInfoByGUID(guid)) end
 	if spec.class ~= class or ns.specs[guid] == spec.spec then return end
+	if ns.talents[guid] then return end -- inspected: we already know exactly
 	ns.specs[guid] = spec.spec
+	Retime(guid)
 	ns:Send("SPEC", guid)
 end
 
@@ -463,6 +559,73 @@ ns:On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, spellName)
 end)
 
 ----------------------------------------------------------------------
+-- Party members' talents (inspect): spec and exact cooldown lengths from the start of the
+-- match. One teammate at a time, only when they're close enough and you aren't using the
+-- inspect window yourself. Talent names are matched in English, so other client languages
+-- keep the usual values instead.
+----------------------------------------------------------------------
+local SPEC_ALIAS = { ["Feral Combat"] = "Feral" }
+local englishClient = (GetLocale and GetLocale() or "enUS"):match("^en") ~= nil
+local asking -- { unit, guid, at }
+
+local function ReadInspect(p)
+	local t, best, bestPts = {}, nil, 0
+	local _, class = UnitClass(p.unit)
+	local trees = class and ns.specNames and ns.specNames[class]
+	for tab = 1, (GetNumTalentTabs(true) or 0) do
+		local tabName, _, pts = GetTalentTabInfo(tab, true)
+		-- another addon may have inspected someone else in between: only take this class's trees
+		if not (trees and tabName and trees[SPEC_ALIAS[tabName] or tabName]) then return end
+		if pts and pts > bestPts then best, bestPts = tabName, pts end
+		for i = 1, (GetNumTalents(tab, true) or 0) do
+			local name, _, _, _, rank = GetTalentInfo(tab, i, true)
+			if name and rank and rank > 0 then t[name] = rank end
+		end
+	end
+	if not best then return end -- the data isn't there (yet): asked again later
+	t.spec = SPEC_ALIAS[best] or best
+	ns.talents[p.guid] = t
+	ns.specs[p.guid] = t.spec
+	Retime(p.guid)
+	ns:Send("SPEC", p.guid)
+end
+
+local function InspectNext()
+	if not (englishClient and NotifyInspect and CanInspect) then return end
+	if asking and GetTime() - asking.at < 3 then return end
+	asking = nil
+	if InspectFrame and InspectFrame:IsShown() then return end
+	if (GetNumPartyMembers and GetNumPartyMembers() or 0) == 0 then return end
+	for i = 1, 4 do
+		local u = "party" .. i
+		local g = UnitGUID(u)
+		if g and not ns.talents[g] and UnitIsPlayer(u) and (not UnitIsConnected or UnitIsConnected(u))
+			and CanInspect(u) and CheckInteractDistance(u, 1) then
+			asking = { unit = u, guid = g, at = GetTime() }
+			NotifyInspect(u)
+			return
+		end
+	end
+end
+
+ns:On("INSPECT_TALENT_READY", function()
+	local p = asking
+	if not p or UnitGUID(p.unit) ~= p.guid then return end
+	asking = nil
+	ReadInspect(p)
+	if ClearInspectPlayer and not (InspectFrame and InspectFrame:IsShown()) then ClearInspectPlayer() end
+end)
+
+local inspectTicker, inspectAcc = CreateFrame("Frame"), 0
+inspectTicker:SetScript("OnUpdate", function(_, e)
+	inspectAcc = inspectAcc + e
+	if inspectAcc < 1 then return end
+	inspectAcc = 0
+	local ok, err = pcall(InspectNext)
+	if not ok and ns.Report then ns:Report(err) end
+end)
+
+----------------------------------------------------------------------
 -- Keep the unit map fresh; reset state for every new arena/zone
 ----------------------------------------------------------------------
 for _, ev in ipairs({ "PARTY_MEMBERS_CHANGED", "ARENA_OPPONENT_UPDATE", "UNIT_PET", "PLAYER_TARGET_CHANGED" }) do
@@ -471,6 +634,7 @@ end
 
 ns:On("PLAYER_ENTERING_WORLD", function()
 	wipe(ns.cds); wipe(ns.trinkets); wipe(ns.dr); wipe(ns.auras); wipe(ns.cdOrder); wipe(ns.ownerOf)
+	wipe(ns.talents) -- teammates may have switched talents: read again (in the start room)
 	local mine = ns.specs[UnitGUID("player") or ""]
 	wipe(ns.specs)
 	ns:UpdateUnitMap()
