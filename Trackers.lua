@@ -88,26 +88,72 @@ end
 ----------------------------------------------------------------------
 -- Getters used by frames and nameplates
 ----------------------------------------------------------------------
--- Display order for a unit: its class's "always" spells first, then other cooldowns
--- in the order they were first used. Existing icons never move.
-local function OrderFor(guid, class)
-	local order = ns.cdOrder[guid]
-	if not order then
-		order = {}
-		for _, rec in ipairs(class and ns.classCooldowns[class] or {}) do
-			if rec.always then order[#order + 1] = rec.name end
-		end
-		ns.cdOrder[guid] = order
-	end
-	return order
-end
-
-function ns:NoteCooldownUsed(guid, class, name)
-	local order = OrderFor(guid, class)
+-- Display order for a unit: its class's "always" spells first, then its spec's spells once
+-- the spec is known, then other cooldowns in the order they were first used.
+local function AddName(order, name)
 	for _, n in ipairs(order) do
 		if n == name then return end
 	end
 	order[#order + 1] = name
+end
+local function OrderFor(guid, class)
+	local order = ns.cdOrder[guid]
+	if not order then
+		order = { hasClass = class ~= nil }
+		for _, rec in ipairs(class and ns.classCooldowns[class] or {}) do
+			if rec.always then order[#order + 1] = rec.name end
+		end
+		ns.cdOrder[guid] = order
+	elseif class and not order.hasClass then
+		-- made before the class was known: put the class's spells in front now
+		order.hasClass = true
+		local i = 1
+		for _, rec in ipairs(ns.classCooldowns[class] or {}) do
+			if rec.always then
+				local found
+				for _, n in ipairs(order) do if n == rec.name then found = true break end end
+				if not found then table.insert(order, i, rec.name); i = i + 1 end
+			end
+		end
+	end
+	local spec = guid and ns.specs[guid]
+	if spec and class and order.spec ~= spec then
+		order.spec = spec
+		for _, rec in ipairs(ns.classCooldowns[class] or {}) do
+			if rec.spec == spec then AddName(order, rec.name) end
+		end
+	end
+	return order
+end
+
+-- Cooldown length for this unit: talents of its spec can shorten it
+local function Duration(rec, guid)
+	local spec = guid and ns.specs[guid]
+	return (spec and rec.cdBySpec and rec.cdBySpec[spec]) or rec.cd
+end
+
+-- More cooldowns than icons: everything on cooldown stays visible, ready ones fill the rest
+-- (in their usual order)
+local function Fit(all, max)
+	if #all <= max then return all end
+	local busy = 0
+	for _, e in ipairs(all) do if e.start then busy = busy + 1 end end
+	local room = math.max(0, max - busy)
+	local out = {}
+	for _, e in ipairs(all) do
+		if e.start then
+			out[#out + 1] = e
+		elseif room > 0 then
+			out[#out + 1] = e
+			room = room - 1
+		end
+		if #out >= max then break end
+	end
+	return out
+end
+
+function ns:NoteCooldownUsed(guid, class, name)
+	AddName(OrderFor(guid, class), name)
 end
 
 -- Your own cooldowns: exact, straight from the game, only spells you know
@@ -118,10 +164,9 @@ local function OwnCooldowns(class, max)
 			local start, duration = GetSpellCooldown(rec.name)
 			local active = start and start > 0 and duration and duration > 1.5
 			out[#out + 1] = { icon = rec.icon, start = active and start or nil, dur = active and duration or nil }
-			if #out >= max then break end
 		end
 	end
-	return out
+	return Fit(out, max)
 end
 
 -- Cooldowns to show under a unit's frame
@@ -137,10 +182,9 @@ function ns:GetCooldowns(guid, class, max, unit)
 			local u = used[name]
 			local active = u and (u.start + u.dur > now)
 			out[#out + 1] = { icon = rec.icon, start = active and u.start or nil, dur = active and u.dur or nil }
-			if #out >= max then break end
 		end
 	end
-	return out
+	return Fit(out, max)
 end
 
 function ns:GetDR(guid)
@@ -232,8 +276,16 @@ local function StartCooldown(srcGUID, srcFlags, spellName, spellId, fromAura)
 	end
 	local rec = class and ns.CD[class .. ":" .. spellName] or ns.Racial[spellName]
 	if rec then
-		ns.cds[ownerGUID][spellName] = { start = now, dur = rec.cd, icon = rec.icon }
+		ns.cds[ownerGUID][spellName] = { start = now, dur = Duration(rec, ownerGUID), icon = rec.icon }
 		ns:NoteCooldownUsed(ownerGUID, class, spellName)
+		-- shared cooldowns (frost traps): the others are blocked just as long
+		for _, other in ipairs(ns.Shares[spellName] or {}) do
+			local r2 = other ~= spellName and class and ns.CD[class .. ":" .. other]
+			local cur = r2 and ns.cds[ownerGUID][other]
+			if r2 and not (cur and cur.start + cur.dur > now + Duration(r2, ownerGUID)) then
+				ns.cds[ownerGUID][other] = { start = now, dur = Duration(r2, ownerGUID), icon = r2.icon }
+			end
+		end
 	end
 	if rec or reset then ns:Send("COOLDOWN", ownerGUID) end
 	ns:NoteSpec(ownerGUID, class, spellName)
