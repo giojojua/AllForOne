@@ -646,11 +646,45 @@ local function MoveInList(m, gap)
 	Status("Moved.")
 end
 
+-- the bar button under the mouse lights up while dragging, like dragging a spell from the
+-- spellbook (white glow + gold edge)
+local hover = CreateFrame("Frame", nil, UIParent)
+hover:SetFrameStrata("FULLSCREEN_DIALOG")
+hover:Hide()
+local function Edge(point1, point2, w, h)
+	local t = hover:CreateTexture(nil, "OVERLAY")
+	t:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 1)
+	t:SetPoint(point1)
+	t:SetPoint(point2)
+	if w then t:SetWidth(w) else t:SetHeight(h) end
+end
+hover.fill = hover:CreateTexture(nil, "ARTWORK")
+hover.fill:SetAllPoints(hover)
+hover.fill:SetTexture(1, 1, 1, 0.3)
+Edge("TOPLEFT", "TOPRIGHT", nil, 2)
+Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 2)
+Edge("TOPLEFT", "BOTTOMLEFT", 2, nil)
+Edge("TOPRIGHT", "BOTTOMRIGHT", 2, nil)
+
 carry:SetScript("OnUpdate", function(self)
 	local x, y = GetCursorPosition()
 	local sc = UIParent:GetEffectiveScale()
 	self:ClearAllPoints()
 	self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
+	local slot = SlotAtCursor()
+	local target = slot and _G[slot]
+	if target then
+		if hover.target ~= target then
+			hover.target = target
+			hover:ClearAllPoints()
+			hover:SetPoint("TOPLEFT", target, "TOPLEFT", -1, 1)
+			hover:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 1, -1)
+		end
+		hover:Show()
+	else
+		hover.target = nil
+		hover:Hide()
+	end
 	-- over the list (and dragged from it): a line shows where the macro will go
 	if win and win.dropLine then
 		local _, gap = nil, nil
@@ -682,6 +716,8 @@ EndCarry = function()
 	local fromList = carry.fromList
 	carry:Hide()
 	if win and win.dropLine then win.dropLine:Hide() end
+	hover.target = nil
+	hover:Hide()
 	if not m then return end
 	local gap = fromList and ListGapAtCursor()
 	if gap then return MoveInList(m, gap) end -- reordering works in combat too (it's only the list)
