@@ -375,7 +375,7 @@ end
 -- Party chat
 ----------------------------------------------------------------------
 -- Messages are short on purpose:  "Kill Warrior"  /  "Switch Priest"
---   Kill   = the first call of the match
+--   Kill   = the first call of the match, once the helper knows enough (see below)
 --   Switch = only when YOU target the helper's new kill target (you confirm the swap)
 local lastSent, lastOther = 0, 0
 local announced -- GUID of the enemy we last called
@@ -414,12 +414,59 @@ end
 ----------------------------------------------------------------------
 local killUnit, ccUnit
 local SWITCH_MARGIN = 15
+
+-- The first call waits until the helper knows enough, whichever comes first:
+--   * every enemy's spec is known (healers usually show it with their form or first heal)
+--   * the fight starts (the first hit or debuff between the teams): you need a target now
+--   * 10 seconds after the gates open
+-- Never in the starting room. After a /reload inside an arena (no gates message) the clock
+-- starts when the enemies show up. Until the call the cross just follows the best score (no
+-- "clearly better" rule), so the call is made with everything known by then.
+local CALL_MAX = 10
+local gatesAt, countdown, firstSeen, fightAt, settledAt
+local function Settled(enemies)
+	if ns.testing or settledAt then return true end
+	local from = gatesAt or (not countdown and firstSeen)
+	if not from then return false end
+	local now = GetTime()
+	local ready = fightAt ~= nil or now >= from + CALL_MAX
+	if not ready then
+		-- every enemy seen, and every one's spec known
+		local size = (GetNumPartyMembers and GetNumPartyMembers() or 0) + 1
+		local known = 0
+		for _, e in ipairs(enemies) do
+			if e.guid and ns.specs[e.guid] then known = known + 1 end
+		end
+		ready = #enemies >= size and known >= #enemies
+	end
+	if ready then settledAt = now end
+	return ready
+end
+-- the fight started: the first hit (or debuff, like a Sap or Cheap Shot opener) between the teams
+local HOSTILE, OURS = COMBATLOG_OBJECT_REACTION_HOSTILE or 0x40, 0x7 -- ours: you / party / raid
+ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, _, _, srcFlags, _, _, dstFlags, _, _, _, auraType)
+	if fightAt or settledAt or not (gatesAt or firstSeen) or not (srcFlags and dstFlags) then return end
+	if not (event:find("_DAMAGE$") or (event == "SPELL_AURA_APPLIED" and auraType == "DEBUFF")) then return end
+	local band = bit.band
+	if (band(srcFlags, HOSTILE) > 0 and band(dstFlags, OURS) > 0) or (band(dstFlags, HOSTILE) > 0 and band(srcFlags, OURS) > 0) then
+		fightAt = GetTime()
+	end
+end)
+ns:On("CHAT_MSG_BG_SYSTEM_NEUTRAL", function(_, msg)
+	if not msg or not ns:InArena() then return end
+	local lower = msg:lower()
+	if lower:find("has begun") then
+		gatesAt = gatesAt or GetTime()
+	elseif lower:find("begin") then
+		countdown = true -- still in the starting room
+	end
+end)
 local leftFor -- the kill target we left only because it went immune (back to it when it ends)
 
 -- full = new match / left the arena: forget what was called too
 local function Clear(full)
 	killUnit, ccUnit, leftFor = nil, nil, nil
-	if full then announced = nil end
+	if full then announced, gatesAt, countdown, firstSeen, fightAt, settledAt = nil, nil, nil, nil, nil, nil end
 	ns.killName, ns.ccName = nil, nil
 	for row, m in pairs(marks) do m:Hide(); row.killWhy = nil end
 end
@@ -429,7 +476,11 @@ local function Update()
 	if not ns:InArena() and not ns.testing then Clear(true) return end
 	local enemies = Enemies()
 	if #enemies == 0 then Clear() return end
+	firstSeen = firstSeen or GetTime()
 	for _, e in ipairs(enemies) do Read(e) end
+	-- the "clearly better" rule only starts after the first call: the call itself uses the best score
+	local settled = settledAt ~= nil or ns.testing
+	Settled(enemies)
 	local team = Team()
 	for _, e in ipairs(enemies) do Score(e, enemies, team) end
 
@@ -439,7 +490,7 @@ local function Update()
 		if e.unit == killUnit then current = e end
 	end
 	local pick, swapReason = best, nil
-	if current and current ~= best then
+	if settled and current and current ~= best then
 		if current.removableImmune then
 			pick = current -- stay on them and strip the immunity
 		elseif current.hardImmune then
@@ -469,9 +520,9 @@ local function Update()
 		end
 	end
 
-	-- first call of the match goes out right away; later changes wait for you to target them
+	-- first call of the match: once the helper knows enough; later changes wait for you to target them
 	local newKill = pick and pick.unit or nil
-	if pick and not announced then
+	if pick and not announced and Settled(enemies) then
 		if Say("Kill " .. Label(pick)) then announced = pick.guid end
 	end
 	local newCC = cc and cc.unit or nil
