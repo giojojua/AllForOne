@@ -60,11 +60,13 @@ local function Places(m)
 end
 
 -- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)"
-local function SlotLabel(m)
+local function SlotLabel(m, everyForm)
 	local bar, n = SlotInfo(m and m.slot)
 	if not bar then return end
 	local text = bar.label .. ", button " .. n
-	if bar.paged then
+	if bar.paged and everyForm then
+		text = text .. " (every form)"
+	elseif bar.paged then
 		if m.bonus then
 			text = text .. " (" .. (m.pageName or ("form page " .. m.bonus)) .. ")"
 		elseif (m.page or 1) ~= 1 then
@@ -81,7 +83,8 @@ end
 
 -- bar 1: when this macro's page is the one showing
 local ANY_FORM = "[bonusbar:1][bonusbar:2][bonusbar:3][bonusbar:4][bonusbar:5]"
-local function PageCondition(m, yes, no)
+local function PageCondition(m, yes, no, everyForm)
+	if everyForm then return yes end -- "Bar 1 in every form": always this macro
 	if m.bonus then return format("[bonusbar:%d] %s; %s", m.bonus, yes, no) end
 	return format("%s %s; [actionbar:%d] %s; %s", ANY_FORM, no, m.page or 1, yes, no)
 end
@@ -129,11 +132,14 @@ local function Info(v)
 		local start, dur = GetInventoryItemCooldown("player", invSlot)
 		return "slot", invSlot, GetInventoryItemTexture("player", invSlot), start, dur
 	end
-	local plain = v:gsub("%s*%(.-%)%s*$", "") -- "Polymorph(Rank 1)" -> "Polymorph"
-	local icon = GetSpellTexture(v) or GetSpellTexture(plain)
+	-- "Mangle (Cat)()" -> "Mangle (Cat)", "Polymorph(Rank 1)" -> "Polymorph" (a name's own
+	-- brackets like "(Cat)" stay: cutting them gave the talent's old, blurry Mangle icon)
+	local plain = v:gsub("%(%)%s*$", "")
+	plain = plain:gsub("%s*%([^()]*%d[^()]*%)%s*$", "")
+	local icon = GetSpellTexture(plain) or GetSpellTexture(v)
 	if icon then
-		local start, dur = GetSpellCooldown(v)
-		if not start then start, dur = GetSpellCooldown(plain) end
+		local start, dur = GetSpellCooldown(plain)
+		if not start then start, dur = GetSpellCooldown(v) end
 		return "spell", plain, icon, start, dur
 	end
 	local name, link, _, _, _, _, _, _, _, tex = GetItemInfo(v)
@@ -369,20 +375,22 @@ end
 
 local function PlacePaged(b, m, n)
 	local normal = _G["ActionButton" .. n]
-	local anchor = (m.bonus and _G["BonusActionButton" .. n]) or normal -- m = the place
+	local bonus = _G["BonusActionButton" .. n]
+	local anchor = (m.bonus and bonus) or normal -- m = the place
+	local every = b.macro and b.macro.everyForm
 	b:SetParent(normal:GetParent())
 	b:SetAllPoints(anchor)
 	b:SetFrameStrata(anchor:GetFrameStrata())
-	b:SetFrameLevel(math.max(anchor:GetFrameLevel(), normal:GetFrameLevel()) + 6)
+	b:SetFrameLevel(math.max(anchor:GetFrameLevel(), normal:GetFrameLevel(), bonus and bonus:GetFrameLevel() or 0) + 6)
 	b.paged = true
-	RegisterStateDriver(b, "visibility", PageCondition(m, "show", "hide"))
+	RegisterStateDriver(b, "visibility", PageCondition(m, "show", "hide", every))
 	local binder = Binder(b)
 	UnregisterStateDriver(binder, "page")
 	ClearOverrideBindings(binder)
 	local keys = SlotKeys(m.slot)
 	for i = 1, 8 do binder:SetAttribute("key" .. i, keys[i]) end
 	binder:SetAttribute("state-page", "init") -- so the driver below always applies its state
-	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off"))
+	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off", every))
 end
 
 local function Place(b, m)
@@ -547,6 +555,9 @@ local function PlaceOn(m, slotName, paged, moving)
 			local form = GetShapeshiftForm and GetShapeshiftForm() or 0
 			if form > 0 and GetShapeshiftFormInfo then
 				local _, formName = GetShapeshiftFormInfo(form)
+				-- druids: Prowl has its own page (Cat Form = page 1, Cat Form + Prowl = page 2)
+				local _, class = UnitClass("player")
+				if class == "DRUID" and offset == 2 then formName = (formName or "Cat Form") .. " + " .. (GetSpellInfo(5215) or "Prowl") end
 				place.pageName = formName
 			end
 		else
@@ -565,7 +576,7 @@ local function PlaceOn(m, slotName, paged, moving)
 	places[#places + 1] = place
 	Apply()
 	Refresh()
-	Status("On " .. SlotLabel(place) .. ". Its keybind now runs this macro" .. (paged and " while that page shows." or ".") ..
+	Status("On " .. SlotLabel(place, m.everyForm) .. ". Its keybind now runs this macro" .. ((paged and not m.everyForm) and " while that page shows." or ".") ..
 		(#places > 1 and (" It's on " .. #places .. " buttons now.") or ""))
 end
 
@@ -1086,13 +1097,35 @@ local function BuildWindow()
 		Status("Key cleared.")
 	end)
 	win.unbind:SetPoint("LEFT", win.bind, "RIGHT", 8, 0)
+	-- bar 1 normally follows your form (like normal macros); macros that shift forms (Cat Form,
+	-- then Prowl) are handier on a button that stays in every form
+	win.every = Button(win, "", ew, function()
+		local m = Current()
+		if not m then return end
+		m.everyForm = not m.everyForm or nil
+		Apply()
+		Refresh()
+		Status(m.everyForm and "On bar 1 this macro now stays in every form: caster, Cat Form, Prowl, Bear Form..."
+			or "On bar 1 this macro is only on the page you put it on (like normal macros).")
+	end)
+	win.every:SetPoint("TOPLEFT", win.place, "BOTTOMLEFT", 0, -8)
+	win.every:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3])
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("Bar 1 changes with your form (Cat Form, Prowl, Bear Form, stances).", 1, 1, 1)
+		GameTooltip:AddLine("Off: the macro is only on the page you put it on, like normal macros.", 0.7, 0.7, 0.7)
+		GameTooltip:AddLine("On: it stays on its bar 1 buttons in every form, with the same key", 0.7, 0.7, 0.7)
+		GameTooltip:AddLine("(good for macros that shift forms, e.g. Cat Form then Prowl).", 0.7, 0.7, 0.7)
+		GameTooltip:Show()
+	end)
+	win.every:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 1, 1); GameTooltip:Hide() end)
 
 	win.status = Text(win, 12, false, colors.muted)
 	win.status:SetPoint("BOTTOMLEFT", PAD, PAD)
 	win.status:SetPoint("RIGHT", -PAD, 0)
 
 	win.editor = { win.icon, nameLabel, win.name, bodyLabel, scrollBg, win.counter, whereLabel, win.where,
-		win.place, win.unplace, win.bind, win.unbind }
+		win.place, win.unplace, win.bind, win.unbind, win.every }
 	win:Hide() -- new frames start shown: hidden here, so the first open really opens it
 end
 
@@ -1112,7 +1145,7 @@ Refresh = function()
 			local where = {}
 			local places = Places(m)
 			if #places == 1 then
-				where[#where + 1] = SlotLabel(places[1]) or places[1].slot
+				where[#where + 1] = SlotLabel(places[1], m.everyForm) or places[1].slot
 			elseif #places > 1 then
 				where[#where + 1] = #places .. " buttons"
 			end
@@ -1147,9 +1180,10 @@ Refresh = function()
 	UpdateCounter()
 	local where = {}
 	local labels = {}
-	for _, place in ipairs(Places(m)) do labels[#labels + 1] = SlotLabel(place) or place.slot end
+	for _, place in ipairs(Places(m)) do labels[#labels + 1] = SlotLabel(place, m.everyForm) or place.slot end
 	where[#where + 1] = #labels > 0 and ("On " .. table.concat(labels, ", ")) or "Not on a bar"
 	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
+	win.every.text:SetText(m.everyForm and "BAR 1 IN EVERY FORM: ON" or "BAR 1 IN EVERY FORM: OFF  (follows your form, like normal macros)")
 	win.where:SetText(table.concat(where, "  ·  "))
 end
 
