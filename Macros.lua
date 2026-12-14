@@ -132,11 +132,35 @@ local function Info(v)
 	end
 end
 
+-- the macro's icon: the one you picked, else its #showtooltip / first spell or item (like the
+-- game's question-mark icon), else a question mark
+local function MacroIcon(m)
+	if m.icon then return m.icon end
+	local v = Resolve(m.body)
+	local icon
+	if v then
+		local _, _, tex = Info(v)
+		icon = tex
+	end
+	return icon or QUESTION
+end
+
+-- cut a text until it fits (so it never wraps onto a second line)
+local function FitText(fs, text, width)
+	text = text or ""
+	fs:SetText(text)
+	while #text > 1 and fs:GetStringWidth() > width do
+		text = text:sub(1, -2)
+		fs:SetText(text)
+	end
+end
+
 ----------------------------------------------------------------------
 -- One secure button per macro: hidden when the macro is only on a key, drawn on top of the
 -- bar slot when it's on a bar
 ----------------------------------------------------------------------
 local buttons = {}
+local StartCarry, EndCarry -- dragging macros onto / off bars (further down)
 
 local function ShowTooltip(self)
 	local m = self.macro
@@ -184,12 +208,21 @@ local function GetButton(i)
 	b.hotkey = ns:CreateText(top, 13, true, "RIGHT")
 	b.hotkey:SetPoint("TOPRIGHT", -1, -2)
 	b.label = ns:CreateText(top, 10, true, "CENTER")
-	b.label:SetPoint("BOTTOMLEFT", 2, 2)
-	b.label:SetPoint("BOTTOMRIGHT", -2, 2)
+	b.label:SetPoint("BOTTOM", 0, 2)
+	b.label:SetHeight(11)
 	b.count = ns:CreateText(top, 12, true, "RIGHT")
 	b.count:SetPoint("BOTTOMRIGHT", -1, 2)
 	b:SetScript("OnEnter", ShowTooltip)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- drag it to another button, or off the bars to take it off (Shift + drag when the action
+	-- bars are locked, like normal buttons)
+	b:RegisterForDrag("LeftButton")
+	b:SetScript("OnDragStart", function(self)
+		if InCombatLockdown() or not self.macro then return end
+		if GetCVar and GetCVar("lockActionBars") == "1" and not IsModifiedClick("PICKUPACTION") then return end
+		StartCarry(self.macro, true)
+	end)
+	b:SetScript("OnDragStop", function() EndCarry() end)
 	buttons[i] = b
 	return b
 end
@@ -210,7 +243,7 @@ local function UpdateLook(b)
 	local v, unit = Resolve(m.body)
 	local kind, name, icon, start, dur, count
 	if v then kind, name, icon, start, dur, count = Info(v) end
-	b.icon:SetTexture(icon or QUESTION)
+	b.icon:SetTexture(m.icon or icon or QUESTION)
 	start, dur = start or 0, dur or 0
 	if b.cdStart ~= start or b.cdDur ~= dur then
 		b.cdStart, b.cdDur = start, dur
@@ -233,7 +266,10 @@ local function UpdateLook(b)
 	local key = (m.key and m.key ~= "" and m.key) or (m.slot and slotKeys[m.slot] and slotKeys[m.slot][1])
 	b.hotkey:SetText(ShortKey(key))
 	if state == "range" then b.hotkey:SetTextColor(1, 0.3, 0.3) else b.hotkey:SetTextColor(1, 1, 1) end
-	b.label:SetText(m.name or "")
+	if b.labelFor ~= m.name then
+		b.labelFor = m.name
+		FitText(b.label, m.name, (b:GetWidth() or 36) - 4)
+	end
 	b.label:SetAlpha(ns.db.macroNames == false and 0 or 1)
 	b.count:SetText((count and count > 1) and count or "")
 end
@@ -352,6 +388,7 @@ local function ApplyAll()
 	for i, m in ipairs(list) do
 		local b = GetButton(i)
 		b.macro = m
+		b.labelFor = nil
 		b:SetAttribute("macrotext", m.body or "")
 		Place(b, m)
 		b.cdStart = nil
@@ -395,7 +432,7 @@ end)
 ----------------------------------------------------------------------
 -- The editor window
 ----------------------------------------------------------------------
-local PAD, LISTW, ROWH, ROWS = 18, 240, 28, 13
+local PAD, LISTW, ROWH, ROWS = 18, 240, 40, 9
 local W, H = 800, 560
 local win, selected, pickers, capture
 local Refresh
@@ -461,6 +498,93 @@ local function UpdateCounter()
 	if longest > MAX_LINE then win.counter:SetTextColor(1, 0.45, 0.35) else win.counter:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3]) end
 end
 
+-- put a macro on a bar button (bar 1: on the page showing now: form / stance page, or bar page 1-6)
+local function PlaceOn(m, slotName, paged)
+	if not m or not slotName then return end
+	m.slot, m.bonus, m.page, m.pageName = slotName, nil, nil, nil
+	if paged then
+		local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
+		if offset > 0 then
+			m.bonus = offset
+			local form = GetShapeshiftForm and GetShapeshiftForm() or 0
+			if form > 0 and GetShapeshiftFormInfo then
+				local _, formName = GetShapeshiftFormInfo(form)
+				m.pageName = formName
+			end
+		else
+			m.page = GetActionBarPage and GetActionBarPage() or 1
+		end
+	end
+	for _, other in ipairs(List()) do
+		if other ~= m and SamePlace(other, m) then other.slot, other.bonus, other.page, other.pageName = nil, nil, nil, nil end
+	end
+	Apply()
+	Refresh()
+	Status("On " .. SlotLabel(m) .. ". Its keybind now runs this macro" .. (paged and " while that page shows." or "."))
+end
+
+-- which bar button is under the mouse (also empty, hidden ones)
+local function SlotAtCursor()
+	local x, y = GetCursorPosition()
+	for _, bar in ipairs(SLOT_BARS) do
+		for n = 1, 12 do
+			local f = _G[bar.prefix .. n]
+			local parent = f and f:GetParent()
+			if parent and parent:IsVisible() then
+				local sc = f:GetEffectiveScale()
+				local l, r, t, btm = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+				if l and r and t and btm and x >= l * sc and x <= r * sc and y >= btm * sc and y <= t * sc then
+					return bar.prefix .. n, bar.paged
+				end
+			end
+		end
+	end
+end
+
+-- drag and drop: an icon follows the mouse; let go over a bar button to put the macro there,
+-- anywhere else (when it came from a bar) to take it off
+local carry = CreateFrame("Frame", nil, UIParent)
+carry:SetFrameStrata("TOOLTIP")
+carry:SetSize(36, 36)
+carry:Hide()
+carry.icon = carry:CreateTexture(nil, "ARTWORK")
+carry.icon:SetAllPoints(carry)
+carry.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+carry.icon:SetAlpha(0.85)
+carry:SetScript("OnUpdate", function(self)
+	local x, y = GetCursorPosition()
+	local sc = UIParent:GetEffectiveScale()
+	self:ClearAllPoints()
+	self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
+end)
+local carrying, carryFromBar
+StartCarry = function(m, fromBar)
+	if not m then return end
+	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
+	carrying, carryFromBar = m, fromBar
+	carry.icon:SetTexture(MacroIcon(m))
+	carry:Show()
+	Status("Let go over any action bar button." .. (fromBar and " Anywhere else takes it off the bar." or ""))
+end
+EndCarry = function()
+	local m, fromBar = carrying, carryFromBar
+	carrying, carryFromBar = nil, nil
+	carry:Hide()
+	if not m then return end
+	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
+	local slot, paged = SlotAtCursor()
+	if slot then
+		PlaceOn(m, slot, paged)
+	elseif fromBar then
+		m.slot, m.bonus, m.page, m.pageName = nil, nil, nil, nil
+		Apply()
+		Refresh()
+		Status("Taken off the bar.")
+	else
+		Status("")
+	end
+end
+
 local function StopPicking()
 	if pickers then for _, p in ipairs(pickers) do p:Hide() end end
 end
@@ -495,31 +619,8 @@ local function StartPicking()
 					p.text = ns:CreateText(p, 11, true, "CENTER")
 					p.text:SetPoint("CENTER")
 					p:SetScript("OnClick", function(self)
-						local cur = Current()
-						if not cur then return StopPicking() end
-						cur.slot, cur.bonus, cur.page, cur.pageName = self.slotName, nil, nil, nil
-						if self.paged then
-							-- bar 1: the page showing now (form / stance page, or bar page 1-6)
-							local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
-							if offset > 0 then
-								cur.bonus = offset
-								local form = GetShapeshiftForm and GetShapeshiftForm() or 0
-								if form > 0 and GetShapeshiftFormInfo then
-									local _, formName = GetShapeshiftFormInfo(form)
-									cur.pageName = formName
-								end
-							else
-								cur.page = GetActionBarPage and GetActionBarPage() or 1
-							end
-						end
-						for _, other in ipairs(List()) do
-							if other ~= cur and SamePlace(other, cur) then other.slot, other.bonus, other.page, other.pageName = nil, nil, nil, nil end
-						end
 						StopPicking()
-						Apply()
-						Refresh()
-						Status("On " .. SlotLabel(cur) .. ". Its keybind now runs this macro" ..
-							(self.paged and " while that page shows." or "."))
+						PlaceOn(Current(), self.slotName, self.paged)
 					end)
 					p:Hide()
 					pickers[#pickers + 1] = p
@@ -709,13 +810,25 @@ local function BuildWindow()
 		row:SetSize(LISTW, ROWH - 4)
 		row:SetPoint("TOPLEFT", 0, -(r - 1) * ROWH)
 		ns:Skin(row)
+		row.icon = row:CreateTexture(nil, "ARTWORK")
+		row.icon:SetSize(ROWH - 10, ROWH - 10)
+		row.icon:SetPoint("LEFT", 3, 0)
+		row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		row.name = Text(row, 13, true)
-		row.name:SetPoint("TOPLEFT", 8, -3)
-		row.name:SetPoint("RIGHT", -6, 0)
+		row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -1)
+		row.name:SetHeight(14)
 		row.where = Text(row, 10, false, colors.muted)
-		row.where:SetPoint("BOTTOMLEFT", 8, 3)
-		row.where:SetPoint("RIGHT", -6, 0)
+		row.where:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 1)
+		row.where:SetHeight(11)
 		row:SetScript("OnClick", function(self) if self.index then Select(self.index) end end)
+		-- drag a macro from the list straight onto a bar button
+		row:RegisterForDrag("LeftButton")
+		row:SetScript("OnDragStart", function(self)
+			if not self.index then return end
+			Select(self.index)
+			StartCarry(Current())
+		end)
+		row:SetScript("OnDragStop", function() EndCarry() end)
 		win.rows[r] = row
 	end
 	win.empty = Text(listBox, 13, false, colors.muted)
@@ -730,11 +843,34 @@ local function BuildWindow()
 	-- editor
 	local x = PAD + LISTW + PAD
 	local ew = W - x - PAD
+	-- the macro's icon: drag it onto a bar button, click it to choose another icon
+	win.icon = CreateFrame("Button", nil, win)
+	win.icon:SetSize(46, 46)
+	win.icon:SetPoint("TOPLEFT", x, -listTop)
+	ns:Skin(win.icon)
+	win.icon.tex = win.icon:CreateTexture(nil, "ARTWORK")
+	win.icon.tex:SetPoint("TOPLEFT", 1, -1)
+	win.icon.tex:SetPoint("BOTTOMRIGHT", -1, 1)
+	win.icon.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	local iconHl = win.icon:CreateTexture(nil, "HIGHLIGHT")
+	iconHl:SetAllPoints(win.icon)
+	iconHl:SetTexture(1, 1, 1, 0.15)
+	win.icon:RegisterForDrag("LeftButton")
+	win.icon:SetScript("OnDragStart", function() StartCarry(Current()) end)
+	win.icon:SetScript("OnDragStop", function() EndCarry() end)
+	win.icon:SetScript("OnClick", function() ns.ToggleIconPicker() end)
+	win.icon:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:AddLine("Drag onto any action bar button", 1, 1, 1)
+		GameTooltip:AddLine("Click to choose an icon (question mark = from #showtooltip)", 0.7, 0.7, 0.7)
+		GameTooltip:Show()
+	end)
+	win.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	local nameLabel = Text(win, 12, true, colors.muted)
-	nameLabel:SetPoint("TOPLEFT", x, -listTop)
+	nameLabel:SetPoint("TOPLEFT", x + 58, -listTop)
 	nameLabel:SetText("NAME")
 	win.name = CreateFrame("EditBox", nil, win)
-	win.name:SetSize(ew, 26)
+	win.name:SetSize(ew - 58, 26)
 	win.name:SetPoint("TOPLEFT", nameLabel, "BOTTOMLEFT", 0, -4)
 	win.name:SetAutoFocus(false)
 	win.name:SetMaxLetters(24)
@@ -749,12 +885,12 @@ local function BuildWindow()
 		m.name = self:GetText()
 		Changed()
 		for _, row in ipairs(win.rows) do
-			if row.index == selected then row.name:SetText(m.name ~= "" and m.name or "(no name)") end
+			if row.index == selected then FitText(row.name, m.name ~= "" and m.name or "(no name)", LISTW - ROWH - 14) end
 		end
 	end)
 
 	local bodyLabel = Text(win, 12, true, colors.muted)
-	bodyLabel:SetPoint("TOPLEFT", win.name, "BOTTOMLEFT", 0, -12)
+	bodyLabel:SetPoint("TOPLEFT", win.icon, "BOTTOMLEFT", 0, -12)
 	bodyLabel:SetText("MACRO")
 	local scrollBg = CreateFrame("Frame", nil, win)
 	scrollBg:SetPoint("TOPLEFT", bodyLabel, "BOTTOMLEFT", 0, -4)
@@ -800,6 +936,14 @@ local function BuildWindow()
 
 	local bw = (ew - 24) / 4
 	win.place = Button(win, "PUT ON A BAR", bw, StartPicking)
+	win.place:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3])
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("Click, then click a bar button", 1, 1, 1)
+		GameTooltip:AddLine("Or drag the icon (or the macro in the list) onto a bar button", 0.7, 0.7, 0.7)
+		GameTooltip:Show()
+	end)
+	win.place:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 1, 1); GameTooltip:Hide() end)
 	win.place:SetPoint("TOPLEFT", win.where, "BOTTOMLEFT", 0, -10)
 	win.unplace = Button(win, "TAKE OFF BAR", bw, function()
 		local m = Current()
@@ -826,7 +970,7 @@ local function BuildWindow()
 	win.status:SetPoint("BOTTOMLEFT", PAD, PAD)
 	win.status:SetPoint("RIGHT", -PAD, 0)
 
-	win.editor = { nameLabel, win.name, bodyLabel, scrollBg, win.counter, whereLabel, win.where,
+	win.editor = { win.icon, nameLabel, win.name, bodyLabel, scrollBg, win.counter, whereLabel, win.where,
 		win.place, win.unplace, win.bind, win.unbind }
 end
 
@@ -841,11 +985,12 @@ Refresh = function()
 		local m = list[i]
 		if m then
 			row.index = i
-			row.name:SetText(m.name ~= "" and m.name or "(no name)")
+			row.icon:SetTexture(MacroIcon(m))
+			FitText(row.name, m.name ~= "" and m.name or "(no name)", LISTW - ROWH - 14)
 			local where = {}
 			if m.slot then where[#where + 1] = SlotLabel(m) or m.slot end
 			if m.key then where[#where + 1] = "key " .. m.key end
-			row.where:SetText(#where > 0 and table.concat(where, " · ") or "not placed yet")
+			FitText(row.where, #where > 0 and table.concat(where, " · ") or "not placed yet", LISTW - ROWH - 14)
 			if i == selected then
 				row.fill:SetTexture(colors.kick[1] * 0.35, colors.kick[2] * 0.35, colors.kick[3] * 0.35, 1)
 			else
@@ -865,6 +1010,8 @@ Refresh = function()
 	win.delete.armed = nil
 	win.delete.text:SetText("DELETE")
 	if not m then win.showing = nil return end
+	win.icon.tex:SetTexture(MacroIcon(m))
+	if ns.RefreshIconPicker then ns.RefreshIconPicker() end
 	-- the boxes show this macro (always after switching macros; while typing, they're left alone)
 	local switched = win.showing ~= m
 	win.showing = m
@@ -875,6 +1022,103 @@ Refresh = function()
 	where[#where + 1] = m.slot and ("On " .. (SlotLabel(m) or m.slot)) or "Not on a bar"
 	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
 	win.where:SetText(table.concat(where, "  ·  "))
+end
+
+----------------------------------------------------------------------
+-- Icon picker: every macro icon the game has; the question mark = from #showtooltip
+----------------------------------------------------------------------
+local ICOLS, IROWS, ISIZE = 10, 8, 36
+local iconPanel
+
+local function IconTotal()
+	return 1 + (GetNumMacroIcons and GetNumMacroIcons() or 0) + (GetNumMacroItemIcons and GetNumMacroItemIcons() or 0)
+end
+local function IconAt(i)
+	if i == 1 then return nil end
+	local n = GetNumMacroIcons and GetNumMacroIcons() or 0
+	if i - 1 <= n then return GetMacroIconInfo(i - 1) end
+	return GetMacroItemIconInfo and GetMacroItemIconInfo(i - 1 - n)
+end
+
+local function ShowIconPage()
+	local perPage = ICOLS * IROWS
+	local pages = math.max(1, math.ceil(IconTotal() / perPage))
+	iconPanel.page = math.max(1, math.min(pages, iconPanel.page or 1))
+	local m = Current()
+	for c, cell in ipairs(iconPanel.cells) do
+		local i = (iconPanel.page - 1) * perPage + c
+		if i <= IconTotal() then
+			local tex = IconAt(i)
+			cell.value = tex
+			cell.tex:SetTexture(tex or QUESTION)
+			cell.mark:SetShown(m ~= nil and m.icon == tex)
+			cell:Show()
+		else
+			cell:Hide()
+		end
+	end
+	iconPanel.pageText:SetText(format("page %d / %d  ·  mouse wheel to turn", iconPanel.page, pages))
+end
+
+function ns.ToggleIconPicker()
+	if not Current() or not win then return end
+	if not iconPanel then
+		iconPanel = CreateFrame("Frame", nil, win)
+		iconPanel:SetSize(ICOLS * (ISIZE + 4) + 2 * PAD - 4, IROWS * (ISIZE + 4) + 70)
+		iconPanel:SetPoint("TOPLEFT", win, "TOPRIGHT", 6, 0)
+		iconPanel:EnableMouse(true)
+		iconPanel:EnableMouseWheel(true)
+		ns:Skin(iconPanel)
+		iconPanel.fill:SetTexture(0.04, 0.045, 0.05, 0.96)
+		local t = Text(iconPanel, 14, true)
+		t:SetPoint("TOPLEFT", PAD, -PAD)
+		t:SetText("ICON")
+		iconPanel.pageText = Text(iconPanel, 11, false, colors.muted)
+		iconPanel.pageText:SetPoint("BOTTOMLEFT", PAD, PAD - 4)
+		iconPanel.cells = {}
+		for r = 1, IROWS do
+			for c = 1, ICOLS do
+				local cell = CreateFrame("Button", nil, iconPanel)
+				cell:SetSize(ISIZE, ISIZE)
+				cell:SetPoint("TOPLEFT", PAD + (c - 1) * (ISIZE + 4), -(PAD + 24 + (r - 1) * (ISIZE + 4)))
+				cell.tex = cell:CreateTexture(nil, "ARTWORK")
+				cell.tex:SetAllPoints(cell)
+				cell.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+				cell.mark = cell:CreateTexture(nil, "OVERLAY")
+				cell.mark:SetPoint("TOPLEFT", -2, 2)
+				cell.mark:SetPoint("BOTTOMRIGHT", 2, -2)
+				cell.mark:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 0.45)
+				if not cell.mark.SetShown then
+					cell.mark.SetShown = function(self, on) if on then self:Show() else self:Hide() end end
+				end
+				local hl = cell:CreateTexture(nil, "HIGHLIGHT")
+				hl:SetAllPoints(cell)
+				hl:SetTexture(1, 1, 1, 0.2)
+				cell:SetScript("OnClick", function(self)
+					local m = Current()
+					if not m then return end
+					m.icon = self.value
+					Apply()
+					Refresh()
+					ShowIconPage()
+					Status(self.value and "Icon set." or "Icon: from #showtooltip (or the first spell), like the game's question mark.")
+				end)
+				iconPanel.cells[#iconPanel.cells + 1] = cell
+			end
+		end
+		iconPanel:SetScript("OnMouseWheel", function(_, delta)
+			iconPanel.page = (iconPanel.page or 1) - delta
+			ShowIconPage()
+		end)
+		iconPanel:Hide()
+	end
+	if iconPanel:IsShown() then iconPanel:Hide() else iconPanel:Show(); ShowIconPage() end
+end
+-- another macro selected: the marks follow it
+ns.RefreshIconPicker = function()
+	if iconPanel and iconPanel:IsShown() then
+		if Current() then ShowIconPage() else iconPanel:Hide() end
+	end
 end
 
 function ns:ToggleExtraMacros()
