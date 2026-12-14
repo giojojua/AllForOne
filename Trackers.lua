@@ -81,7 +81,7 @@ local function UpdatePlayerSpec()
 	end
 	local g = UnitGUID("player")
 	if g and best then
-		ns.specs[g] = best
+		ns.specs[g] = ns:SpecName(best)
 		ns:Send("SPEC", g)
 	end
 end
@@ -292,7 +292,11 @@ local function StartCooldown(srcGUID, srcFlags, spellName, spellId, fromAura)
 	-- Preparation / Cold Snap / Readiness: clear what they reset
 	local reset = ns.Resets[spellName]
 	if reset == "all" then
-		wipe(ns.cds[ownerGUID])
+		-- every class cooldown (Readiness): racials and the ones it leaves alone keep running
+		local keep = ns.ResetKeeps[spellName] or {}
+		for n in pairs(ns.cds[ownerGUID]) do
+			if class and ns.CD[class .. ":" .. n] and not keep[n] then ns.cds[ownerGUID][n] = nil end
+		end
 	elseif reset then
 		for _, n in ipairs(reset) do ns.cds[ownerGUID][n] = nil end
 	end
@@ -544,7 +548,6 @@ end)
 -- inspect window yourself. Talent names are matched in English, so other client languages
 -- keep the usual values instead.
 ----------------------------------------------------------------------
-local SPEC_ALIAS = { ["Feral Combat"] = "Feral" }
 local englishClient = (GetLocale and GetLocale() or "enUS"):match("^en") ~= nil
 local asking -- { unit, guid, at }
 
@@ -555,7 +558,7 @@ local function ReadInspect(p)
 	for tab = 1, (GetNumTalentTabs(true) or 0) do
 		local tabName, _, pts = GetTalentTabInfo(tab, true)
 		-- another addon may have inspected someone else in between: only take this class's trees
-		if not (trees and tabName and trees[SPEC_ALIAS[tabName] or tabName]) then return end
+		if not (trees and tabName and trees[ns:SpecName(tabName)]) then return end
 		if pts and pts > bestPts then best, bestPts = tabName, pts end
 		for i = 1, (GetNumTalents(tab, true) or 0) do
 			local name, _, _, _, rank = GetTalentInfo(tab, i, true)
@@ -563,7 +566,7 @@ local function ReadInspect(p)
 		end
 	end
 	if not best then return end -- the data isn't there (yet): asked again later
-	t.spec = SPEC_ALIAS[best] or best
+	t.spec = ns:SpecName(best)
 	ns.talents[p.guid] = t
 	ns.specs[p.guid] = t.spec
 	Retime(p.guid)

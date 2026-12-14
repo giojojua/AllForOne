@@ -32,7 +32,7 @@ local function ClassName(token)
 	return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token or ""]) or token or "?"
 end
 local function Who(p)
-	local spec = p.spec and (" " .. p.spec) or ""
+	local spec = p.spec and (" " .. ns:SpecName(p.spec)) or ""
 	return format("|cff%s%s|r", ClassHex(p.class), ClassName(p.class) .. spec)
 end
 local function Short(n)

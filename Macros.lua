@@ -83,12 +83,14 @@ local function SamePlace(a, b)
 	return a.slot ~= nil and a.slot == b.slot and a.bonus == b.bonus and (a.page or 1) == (b.page or 1)
 end
 
--- bar 1: when this macro's page is the one showing
+-- bar 1: when this macro's page is the one showing. Never in a vehicle or while mind
+-- controlling: bar 1's keys then run the vehicle's / pet's abilities, like without AllForOne.
 local ANY_FORM = "[bonusbar:1][bonusbar:2][bonusbar:3][bonusbar:4][bonusbar:5]"
+local NOT_OURS = "[vehicleui][bonusbar:5]"
 local function PageCondition(m, yes, no, everyForm)
-	if everyForm then return yes end -- "Bar 1 in every form": always this macro
-	if m.bonus then return format("[bonusbar:%d] %s; %s", m.bonus, yes, no) end
-	return format("%s %s; [actionbar:%d] %s; %s", ANY_FORM, no, m.page or 1, yes, no)
+	if everyForm then return format("%s %s; %s", NOT_OURS, no, yes) end -- "Bar 1 in every form"
+	if m.bonus then return format("%s %s; [bonusbar:%d] %s; %s", NOT_OURS, no, m.bonus, yes, no) end
+	return format("[vehicleui]%s %s; [actionbar:%d] %s; %s", ANY_FORM, no, m.page or 1, yes, no)
 end
 
 local function ShortKey(text)
@@ -131,6 +133,7 @@ end
 -- (enable 0 = the cooldown starts later: Prowl / Stealth while you're in it, a potion in
 -- combat... the game shows no swirl then)
 local function Info(v)
+	v = (v:gsub("^%s*!", "")) -- "/cast !Prowl": the ! only keeps it from being turned off
 	local invSlot = tonumber(v)
 	if invSlot then
 		local start, dur, enable = GetInventoryItemCooldown("player", invSlot)
@@ -838,15 +841,21 @@ EndCarry = function()
 	end
 end
 
+-- drop the macro on the mouse without placing it
+local function CancelCarry(message)
+	carrying, carryFromBar = nil, nil
+	ShowDragged()
+	carry:Hide()
+	catcher:Hide()
+	if win and win.dropLine then win.dropLine:Hide() end
+	hover.target = nil
+	hover:Hide()
+	Status(message)
+end
+
 catcher:SetScript("OnClick", function(_, button)
 	if button == "RightButton" then
-		carrying, carryFromBar = nil, nil
-		ShowDragged()
-		carry:Hide()
-		catcher:Hide()
-		hover.target = nil
-		hover:Hide()
-		Status("Left off the bars (it's still in your list).")
+		CancelCarry("Left off the bars (it's still in your list).")
 	else
 		EndCarry()
 	end
@@ -877,10 +886,24 @@ local function StopCapture()
 	if capture then capture:Hide() end
 end
 
+-- a fight starts while you're placing a macro: stop, so every click goes to your bars and the
+-- world again (the macro stays in your list; place it after the fight)
+ns:On("PLAYER_REGEN_DISABLED", function()
+	local picking = false
+	if pickers then for _, p in ipairs(pickers) do if p:IsShown() then picking = true end end end
+	if picking then StopPicking() end
+	if carrying or carry:IsShown() or catcher:IsShown() then
+		CancelCarry("Fight started: not placed. It's still in your list; place it after combat.")
+	elseif picking then
+		Status("Fight started: not placed. Place it after combat.")
+	end
+end)
+
 -- click a button on any bar to put the macro there
 local function StartPicking()
 	local m = Current()
 	if not m then return end
+	if InCombatLockdown() then Status("Macros can't be placed in combat.", true) return end
 	StopCapture()
 	if not pickers then
 		pickers = {}
@@ -1275,7 +1298,7 @@ local function BuildWindow()
 		m.everyForm = not m.everyForm or nil
 		Apply()
 		Refresh()
-		Status(m.everyForm and "On bar 1 this macro now stays in every form: caster, Cat Form, Prowl, Bear Form..."
+		Status(m.everyForm and "On bar 1 this macro now stays in every form: caster, Cat Form, Prowl, Bear Form... (not in vehicles)"
 			or "On bar 1 this macro is only on the page you put it on (like normal macros).")
 	end)
 	win.every:SetPoint("TOPLEFT", win.place, "BOTTOMLEFT", 0, -8)
@@ -1286,6 +1309,7 @@ local function BuildWindow()
 		GameTooltip:AddLine("Off: the macro is only on the page you put it on, like normal macros.", 0.7, 0.7, 0.7)
 		GameTooltip:AddLine("On: it stays on its bar 1 buttons in every form, with the same key", 0.7, 0.7, 0.7)
 		GameTooltip:AddLine("(good for macros that shift forms, e.g. Cat Form then Prowl).", 0.7, 0.7, 0.7)
+		GameTooltip:AddLine("In a vehicle or while mind controlling, bar 1's keys run those abilities.", 0.7, 0.7, 0.7)
 		GameTooltip:Show()
 	end)
 	win.every:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 1, 1); GameTooltip:Hide() end)

@@ -336,11 +336,12 @@ local shareList = {
 	{ 14311, 13809, 60192 }, -- Freezing Trap, Frost Trap, Freezing Arrow
 }
 
--- Spells that reset other cooldowns: { reset spell, list of spells it resets } ("all" = every tracked cooldown of that class)
+-- Spells that reset other cooldowns: { reset spell, list of spells it resets } ("all" = every tracked
+-- cooldown of that class, not racials; a third list = spells it leaves alone)
 local resetList = {
 	{ 14185, { 26669, 11305, 26889, 14177, 36554, 14183 } },               -- Preparation: Evasion, Sprint, Vanish, Cold Blood, Shadowstep, Premeditation
 	{ 11958, { 45438, 42917, 43039, 42931, 44572, 12472, 31687 } },        -- Cold Snap: Ice Block, Frost Nova, Ice Barrier, Cone of Cold, Deep Freeze, Icy Veins, Water Elemental
-	{ 23989, "all" },                                                      -- Readiness
+	{ 23989, "all", { 19574 } },                                           -- Readiness (not Bestial Wrath)
 }
 
 -- PvP trinket and the Human racial that does the same thing
@@ -437,6 +438,13 @@ local procSuggestions = {
 -- Build name-keyed lookups (runs at login, when spell names are known)
 ----------------------------------------------------------------------
 ns.CC, ns.CD, ns.Racial, ns.Spec, ns.ProcSuggest, ns.Trinket, ns.Resets = {}, {}, {}, {}, {}, {}, {}
+ns.ResetKeeps = {}      -- reset spell name -> { [name] = true } it does NOT reset (Readiness: Bestial Wrath)
+
+-- The game's talent tree names, as the spec names used everywhere else ("Feral Combat" -> "Feral")
+ns.SPEC_ALIAS = { ["Feral Combat"] = "Feral" }
+function ns:SpecName(tree)
+	return tree and (ns.SPEC_ALIAS[tree] or tree)
+end
 ns.Shares = {}          -- spell name -> names of every spell on that shared cooldown
 ns.classCooldowns = {}  -- class -> ordered list of cooldown records
 
@@ -563,6 +571,12 @@ ns:Listen("LOGIN", function()
 		if name then
 			if e[2] == "all" then
 				ns.Resets[name] = "all"
+				local keep = {}
+				for _, id in ipairs(e[3] or {}) do
+					local n = Info(id)
+					if n then keep[n] = true end
+				end
+				ns.ResetKeeps[name] = keep
 			else
 				local list = {}
 				for _, id in ipairs(e[2]) do

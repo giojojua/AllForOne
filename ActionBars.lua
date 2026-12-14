@@ -74,6 +74,7 @@ local function MacroOutOfRange(action)
 	unit = unit:lower()
 	if unit == "target" then return nil end -- the game already checks that
 	if not UnitExists(unit) then return nil end
+	spell = spell:gsub("^%s*!", "") -- "!Prowl" -> "Prowl"
 	spell = spell:gsub("%(%)%s*$", "") -- "Mangle (Cat)()" -> "Mangle (Cat)"
 	spell = spell:gsub("%s*%([^()]*%d[^()]*%)%s*$", "") -- "Polymorph(Rank 1)" -> "Polymorph"
 	local r = IsSpellInRange(spell, unit)
