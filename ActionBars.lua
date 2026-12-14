@@ -254,7 +254,9 @@ local function SkinButton(b)
 		equipButtons[#equipButtons + 1] = b
 		UpdateEquip(b)
 	end
-	ns:Backing(b)
+	-- bar 1 and its form pages: the game hides an empty slot there (the "always show" setting only
+	-- covers the other bars), so its dark square stays on its own, like on the other bars
+	ns:Backing(b, nil, name:find("^ActionButton%d") or name:find("^BonusActionButton%d"))
 	local hl = b:GetHighlightTexture()
 	if hl then hl:SetTexture(1, 1, 1, 0.15); hl:SetAllPoints(b) end
 	local pushed = b:GetPushedTexture()

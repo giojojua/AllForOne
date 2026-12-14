@@ -25,7 +25,8 @@ end
 -- an optional colored ring. It follows the button around and shows/hides with it.
 -- (Blizzard draws icons on the BACKGROUND layer, so anything we add inside the button
 -- on that layer can end up covering the icon.)
-function ns:Backing(button, parent)
+-- always: stays even while the button hides itself (the game hides an empty bar 1 slot)
+function ns:Backing(button, parent, always)
 	local bg = CreateFrame("Frame", nil, parent or button:GetParent())
 	bg:SetPoint("TOPLEFT", button, "TOPLEFT", -1, 1)
 	bg:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 1, -1)
@@ -42,9 +43,11 @@ function ns:Backing(button, parent)
 	fill:SetTexture(colors.bg[1], colors.bg[2], colors.bg[3], 1)
 	fill:SetPoint("TOPLEFT", 1, -1)
 	fill:SetPoint("BOTTOMRIGHT", -1, 1)
-	button:HookScript("OnShow", function() bg:Show() end)
-	button:HookScript("OnHide", function() bg:Hide() end)
-	if not button:IsShown() then bg:Hide() end
+	if not always then
+		button:HookScript("OnShow", function() bg:Show() end)
+		button:HookScript("OnHide", function() bg:Hide() end)
+		if not button:IsShown() then bg:Hide() end
+	end
 	return bg
 end
 
