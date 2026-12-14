@@ -40,7 +40,7 @@ Puts a **red cross** right next to the health % of the enemy to kill (on their f
 - **Lowers it:** a defensive up right now. Immune (Divine Shield, Ice Block, Deterrence, Hand of Protection, **Cyclone**) means **SWAP**: the mark moves to someone else at once, and **comes back** as soon as the immunity ends (unless someone else is clearly better by then).
 - **CC** goes on their healer when your kill target drops under 60%.
 - It doesn't flip back and forth: a new target has to be clearly better before the mark moves.
-- **Party announce:** short messages in party chat. `Kill Warrior` when the helper makes its first call of the match. When it later suggests another target, the cross moves, and `Switch Priest` is only sent once **you** target that enemy (with two of the same class it adds the name: `Kill Grimtusk Warrior`), so the party follows your actual swap. If a teammate also runs AllForOne and just called it, you stay quiet.
+- **Party announce:** short messages in party chat. `Kill Warrior` **3 seconds after the gates open** (by then most enemies have shown their spec; until then the cross simply follows the best score). When it later suggests another target, the cross moves, and `Switch Priest` is only sent once **you** target that enemy (with two of the same class it adds the name: `Kill Grimtusk Warrior`), so the party follows your actual swap. If a teammate also runs AllForOne and just called it, you stay quiet.
 - Turn the helper or the announcements off in `/afo` settings (ARENA).
 - It's a strong hint, not an order: it can't see positioning or line of sight, and the enemy spec is only known once they cast something spec-specific.
 

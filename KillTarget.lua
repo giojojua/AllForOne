@@ -375,7 +375,7 @@ end
 -- Party chat
 ----------------------------------------------------------------------
 -- Messages are short on purpose:  "Kill Warrior"  /  "Switch Priest"
---   Kill   = the first call of the match
+--   Kill   = the first call of the match, 3 seconds after the gates open
 --   Switch = only when YOU target the helper's new kill target (you confirm the swap)
 local lastSent, lastOther = 0, 0
 local announced -- GUID of the enemy we last called
@@ -414,12 +414,33 @@ end
 ----------------------------------------------------------------------
 local killUnit, ccUnit
 local SWITCH_MARGIN = 15
+
+-- The first call waits until 3 seconds after the gates open: by then most enemies have shown
+-- their spec. Until then the cross just follows the best score (no "clearly better" rule), so
+-- the call is made with what's known at that moment. After a /reload inside an arena (no gates
+-- message), it's 3 seconds after the enemies show up.
+local CALL_DELAY = 3
+local gatesAt, countdown, firstSeen
+local function Settled()
+	if ns.testing then return true end
+	local from = gatesAt or (not countdown and firstSeen)
+	return from and GetTime() >= from + CALL_DELAY or false
+end
+ns:On("CHAT_MSG_BG_SYSTEM_NEUTRAL", function(_, msg)
+	if not msg or not ns:InArena() then return end
+	local lower = msg:lower()
+	if lower:find("has begun") then
+		gatesAt = gatesAt or GetTime()
+	elseif lower:find("begin") then
+		countdown = true -- still in the starting room
+	end
+end)
 local leftFor -- the kill target we left only because it went immune (back to it when it ends)
 
 -- full = new match / left the arena: forget what was called too
 local function Clear(full)
 	killUnit, ccUnit, leftFor = nil, nil, nil
-	if full then announced = nil end
+	if full then announced, gatesAt, countdown, firstSeen = nil, nil, nil, nil end
 	ns.killName, ns.ccName = nil, nil
 	for row, m in pairs(marks) do m:Hide(); row.killWhy = nil end
 end
@@ -429,6 +450,8 @@ local function Update()
 	if not ns:InArena() and not ns.testing then Clear(true) return end
 	local enemies = Enemies()
 	if #enemies == 0 then Clear() return end
+	firstSeen = firstSeen or GetTime()
+	local settled = Settled()
 	for _, e in ipairs(enemies) do Read(e) end
 	local team = Team()
 	for _, e in ipairs(enemies) do Score(e, enemies, team) end
@@ -439,7 +462,7 @@ local function Update()
 		if e.unit == killUnit then current = e end
 	end
 	local pick, swapReason = best, nil
-	if current and current ~= best then
+	if settled and current and current ~= best then
 		if current.removableImmune then
 			pick = current -- stay on them and strip the immunity
 		elseif current.hardImmune then
@@ -469,9 +492,9 @@ local function Update()
 		end
 	end
 
-	-- first call of the match goes out right away; later changes wait for you to target them
+	-- first call of the match: 3 seconds after the gates open; later changes wait for you to target them
 	local newKill = pick and pick.unit or nil
-	if pick and not announced then
+	if pick and not announced and settled then
 		if Say("Kill " .. Label(pick)) then announced = pick.guid end
 	end
 	local newCC = cc and cc.unit or nil
