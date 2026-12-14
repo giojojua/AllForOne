@@ -132,10 +132,23 @@ local function Begin()
 	lastEvent = now
 end
 
+-- Active time: per-second numbers (DPS, HPS) count only the time a player was actually hitting
+-- or healing, like Details / Recount. A gap of more than 3.5 seconds (a pause, walking to the
+-- next pull, standing at a training dummy) doesn't count, so it doesn't drag the number down.
+local ACTIVE_GAP = 3.5
+local ACTIVE_STATS = { damage = true, heal = true }
+
 -- amount: what's added; spell: name for the breakdown; crit: counts toward crit %
 local function AddTo(seg, guid, stat, amount, spell, crit, isHit)
 	local p = Entry(seg, guid)
 	p[stat] = p[stat] + amount
+	if ACTIVE_STATS[stat] then
+		local now = GetTime()
+		p.act, p.last = p.act or {}, p.last or {}
+		local gap = p.last[stat] and (now - p.last[stat])
+		if gap and gap >= 0 and gap <= ACTIVE_GAP then p.act[stat] = (p.act[stat] or 0) + gap end
+		p.last[stat] = now
+	end
 	local s = p.spells[stat][spell]
 	if not s then
 		s = { amount = 0, hits = 0, crits = 0 }
@@ -314,6 +327,14 @@ local function Clock(s)
 	return format("%d:%02d", floor(s / 60), s % 60)
 end
 
+-- per second over the player's active time (at least 1 second); before any gap was counted
+-- (one hit, or data saved before active time existed): over the fight's length
+local function PerSec(p, stat, secs)
+	local t = p.act and p.act[stat]
+	if t and t > 0 then return (p[stat] or 0) / math.max(1, t) end
+	return (p[stat] or 0) / secs
+end
+
 -- sorted players for the display, and the segment's total for it
 local function Ranking(seg, disp)
 	local list, total = {}, 0
@@ -325,7 +346,11 @@ local function Ranking(seg, disp)
 			total = total + v
 		end
 	end
-	ns:Sort(list, function(a, b) return a[disp.stat] > b[disp.stat] end)
+	if disp.rate then
+		ns:Sort(list, function(a, b) return PerSec(a, disp.stat, secs) > PerSec(b, disp.stat, secs) end)
+	else
+		ns:Sort(list, function(a, b) return a[disp.stat] > b[disp.stat] end)
+	end
 	return list, total, secs
 end
 
@@ -333,8 +358,9 @@ local function RowText(p, disp, total, secs)
 	local v = p[disp.stat]
 	local pct = total > 0 and (v / total * 100) or 0
 	if disp.count then return format("%d (%.1f%%)", v, pct) end
-	if disp.rate then return format("%s (%s, %.1f%%)", Short(v / secs), Short(v), pct) end
-	return format("%s (%s, %.1f%%)", Short(v), Short(v / secs), pct)
+	local ps = PerSec(p, disp.stat, secs)
+	if disp.rate then return format("%s/s (%s, %.1f%%)", Short(ps), Short(v), pct) end
+	return format("%s (%s/s, %.1f%%)", Short(v), Short(ps), pct)
 end
 
 ----------------------------------------------------------------------
@@ -518,14 +544,16 @@ function M:Update()
 			sb.updating = nil
 		end
 	end
-	local top = list[1] and list[1][disp.stat] or 1
+	-- bar length: the total, or (DPS / HPS) the per-second number
+	local function BarValue(p) return disp.rate and PerSec(p, disp.stat, secs) or p[disp.stat] end
+	local top = list[1] and BarValue(list[1]) or 1
 	for i, row in ipairs(win.rows) do
 		local idx = i + M.scroll
 		local p = (i <= n) and list[idx] or nil
 		row.player = p
 		if p then
 			row:SetMinMaxValues(0, top)
-			row:SetValue(p[disp.stat])
+			row:SetValue(BarValue(p))
 			local r, g, b = ns:ClassColor(p.class)
 			row:SetStatusBarColor(r * 0.72, g * 0.72, b * 0.72)
 			row.edge:SetVertexColor(r, g, b, 0.9)
