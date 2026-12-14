@@ -174,32 +174,12 @@ local function Retime(guid)
 	ns:Send("COOLDOWN", guid)
 end
 
--- More cooldowns than icons: everything on cooldown stays visible, ready ones fill the rest
--- (in their usual order)
-local function Fit(all, max)
-	if #all <= max then return all end
-	local busy = 0
-	for _, e in ipairs(all) do if e.start then busy = busy + 1 end end
-	local room = math.max(0, max - busy)
-	local out = {}
-	for _, e in ipairs(all) do
-		if e.start then
-			out[#out + 1] = e
-		elseif room > 0 then
-			out[#out + 1] = e
-			room = room - 1
-		end
-		if #out >= max then break end
-	end
-	return out
-end
-
 function ns:NoteCooldownUsed(guid, class, name)
 	AddName(OrderFor(guid, class), name)
 end
 
--- Your own cooldowns: exact, straight from the game, only spells you know
-local function OwnCooldowns(class, max)
+-- Your own cooldowns: exact, straight from the game, only spells you know (all of them)
+local function OwnCooldowns(class)
 	local out = {}
 	for _, rec in ipairs(class and ns.classCooldowns[class] or {}) do
 		if GetSpellInfo(rec.name) then -- by name: only returns something for spells in your spellbook
@@ -208,12 +188,12 @@ local function OwnCooldowns(class, max)
 			out[#out + 1] = { icon = rec.icon, start = active and start or nil, dur = active and duration or nil }
 		end
 	end
-	return Fit(out, max)
+	return out
 end
 
--- Cooldowns to show under a unit's frame
-function ns:GetCooldowns(guid, class, max, unit)
-	if unit == "player" and not ns.testing then return OwnCooldowns(class, max) end
+-- Cooldowns to show under a unit's frame: every one, no cap (the frame makes room)
+function ns:GetCooldowns(guid, class, unit)
+	if unit == "player" and not ns.testing then return OwnCooldowns(class) end
 	local out = {}
 	if not guid then return out end
 	local used = ns.cds[guid] or {}
@@ -226,7 +206,7 @@ function ns:GetCooldowns(guid, class, max, unit)
 			out[#out + 1] = { icon = rec.icon, start = active and u.start or nil, dur = active and u.dur or nil }
 		end
 	end
-	return Fit(out, max)
+	return out
 end
 
 function ns:GetDR(guid)

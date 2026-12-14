@@ -308,8 +308,36 @@ function Row:UpdateTrinket()
 	end
 end
 
+-- Cooldown icons under the row: as many as the unit has, no cap. Up to 8 fit under the frame;
+-- more carry on past its edge toward the middle of the screen (right for your team, left for
+-- the enemy team, or whichever side faces the middle after you move the frames).
+local CD_SIZE, CD_GAP, CD_Y = 30, 3, 62
+local CD_FIT = math.floor((ROW_W + CD_GAP) / (CD_SIZE + CD_GAP))
+
+function Row:LayoutCooldowns(n)
+	for i = #self.cds + 1, n do
+		self.cds[i] = ns:CreateIcon(self, CD_SIZE, 13)
+	end
+	local x0 = 0
+	if n > CD_FIT then
+		local x = self:GetCenter()
+		local mid = UIParent:GetCenter()
+		if x and mid and x * self:GetEffectiveScale() > mid * UIParent:GetEffectiveScale() then
+			x0 = ROW_W - (n * (CD_SIZE + CD_GAP) - CD_GAP) -- ends at the frame's right edge
+		end
+	end
+	local key = x0 .. ":" .. #self.cds
+	if self.cdLayout == key then return end
+	self.cdLayout = key
+	for i, icon in ipairs(self.cds) do
+		icon:ClearAllPoints()
+		icon:SetPoint("TOPLEFT", self, "TOPLEFT", x0 + (i - 1) * (CD_SIZE + CD_GAP), -CD_Y)
+	end
+end
+
 function Row:UpdateCooldowns()
-	local list = ns:GetCooldowns(U.GUID(self.unit), U.Class(self.unit), #self.cds, self.unit)
+	local list = ns:GetCooldowns(U.GUID(self.unit), U.Class(self.unit), self.unit)
+	self:LayoutCooldowns(#list)
 	for i, icon in ipairs(self.cds) do
 		local e = list[i]
 		-- only touch an icon when what it shows actually changed (no flicker / restarted timers)
@@ -488,12 +516,7 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 		f.castbar:SetUnit(unit)
 	end
 
-	f.cds = {}
-	for i = 1, 6 do
-		local icon = ns:CreateIcon(f, 30, 13)
-		f:Place(icon, (i - 1) * 33, 62, 30, 30)
-		f.cds[i] = icon
-	end
+	f.cds = {} -- made as needed (Row:LayoutCooldowns)
 
 	f.side = {}
 	-- enemy side: diminishing returns, big (42px) so the count and reset timer read at a glance
