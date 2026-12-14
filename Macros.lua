@@ -245,6 +245,9 @@ local function NewButton(name)
 		if InCombatLockdown() or not self.macro then return end
 		if GetCVar and GetCVar("lockActionBars") == "1" and not IsModifiedClick("PICKUPACTION") then return end
 		StartCarry(self.macro, self.place)
+		-- the button looks empty while you drag, like picking up a normal action
+		self:SetAlpha(0)
+		self.dragHidden = true
 	end)
 	b:SetScript("OnDragStop", function() EndCarry() end)
 	-- something on the cursor (spell from the spellbook, item, normal macro): it replaces this
@@ -458,6 +461,8 @@ local function ApplyAll()
 			k = k + 1
 			local b = GetButton(k)
 			b.macro, b.place, b.labelFor, b.cdStart, b.cdEnable = m, place, nil, nil, nil
+			b:SetAlpha(1)
+			b.dragHidden = nil
 			b:SetAttribute("macrotext", m.body or "")
 			Place(b, place)
 		end
@@ -582,6 +587,20 @@ local function ActionIDFor(place)
 	return (MULTI_PAGE[bar.prefix] - 1) * 12 + n
 end
 
+local placedAt = 0 -- when a macro was last put on a button (the drop that did it is ignored)
+local pickup = CreateFrame("Frame")
+pickup:Hide()
+pickup:SetScript("OnUpdate", function(self)
+	self:Hide()
+	local id = self.id
+	self.id = nil
+	if id and not InCombatLockdown() and not GetCursorInfo() and HasAction(id) then PickupAction(id) end
+end)
+local function PickupLater(id)
+	pickup.id = id
+	pickup:Show()
+end
+
 -- put a macro on a bar button (bar 1: on the page showing now: form / stance page, or bar page 1-6).
 -- Like the game: what was on that button comes to the mouse so you can put it elsewhere
 -- (another extra macro: on our drag icon; a spell, item or normal macro: on the game cursor).
@@ -618,6 +637,7 @@ local function PlaceOn(m, slotName, paged, moving)
 	end
 	local places = Places(m)
 	places[#places + 1] = place
+	placedAt = GetTime()
 	Apply()
 	Refresh()
 	local text = "On " .. SlotLabel(place, m.everyForm) .. ". Its keybind now runs this macro" ..
@@ -627,10 +647,12 @@ local function PlaceOn(m, slotName, paged, moving)
 			"\" was there: it's on your mouse now. Click a button to put it there, right-click to leave it off the bars.")
 		return
 	end
-	-- the spell / item / macro that was in the game's slot: onto the cursor, like swapping buttons
+	-- the spell / item / macro that was in the game's slot: onto the cursor, like swapping buttons.
+	-- One frame later: picked up during this mouse release, the game dropped it right back into
+	-- the button under the mouse (the same button), so it never stayed on the cursor.
 	local id = ActionIDFor(place)
 	if id and HasAction(id) and not InCombatLockdown() and not GetCursorInfo() then
-		PickupAction(id)
+		PickupLater(id)
 		text = text .. " What was on that button is on your cursor: click a button to put it there, or drop it on the ground to remove it."
 	elseif #places > 1 then
 		text = text .. " It's on " .. #places .. " buttons now."
@@ -777,9 +799,17 @@ StartCarry = function(m, fromBar, clickMode, message)
 	Status(message or ("Let go over any action bar button." ..
 		(fromBar and " Anywhere else takes it off that button." or " Or on the list to move it there.")))
 end
+-- a dragged button shows again (unless the drop moves / removes it: Apply redraws everything)
+local function ShowDragged()
+	for _, b in ipairs(buttons) do
+		if b.dragHidden then b.dragHidden = nil; b:SetAlpha(1) end
+	end
+end
+
 EndCarry = function()
 	local m, fromBar = carrying, carryFromBar
 	carrying, carryFromBar = nil, nil
+	ShowDragged()
 	local fromList = carry.fromList
 	carry:Hide()
 	catcher:Hide()
@@ -806,6 +836,7 @@ end
 catcher:SetScript("OnClick", function(_, button)
 	if button == "RightButton" then
 		carrying, carryFromBar = nil, nil
+		ShowDragged()
 		carry:Hide()
 		catcher:Hide()
 		hover.target = nil
@@ -820,6 +851,7 @@ end)
 -- that button like on any other, and our macro comes onto the mouse to be put somewhere else
 local function ReceiveOnto(b)
 	if InCombatLockdown() or not GetCursorInfo() then return end
+	if GetTime() - placedAt < 0.3 then return end -- the release that just put this macro here
 	local m, place = b.macro, b.place
 	local id = ActionIDFor(place)
 	if not (m and place and id) then return end
