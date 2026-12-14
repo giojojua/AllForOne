@@ -3,17 +3,19 @@
 -- of those. These macros live in AllForOne instead, so there's no limit on how many you make
 -- (and no 255-character limit on a whole macro; each line still has the game's 255).
 -- Each one can go:
---   * on a button of action bars 2-5: AllForOne puts its own button on top of that slot, with
---     the spell's icon, cooldown and range color, and the slot's keybind runs the macro;
+--   * on any action bar button (bars 1-5): AllForOne puts its own button on top of that slot,
+--     with the spell's icon, cooldown and range color, and the slot's keybind runs the macro.
+--     Bar 1 works like normal macros: placed while in Cat Form / a stance, it belongs to that
+--     form's page; placed in caster form, to the normal page (and bar page 1-6 you're on).
 --   * on a key of its own.
--- Bar 1 isn't offered: it turns into the form / stance page (Cat Form, Battle Stance...).
 -- Kept per character. Changes apply right away, or right after combat.
 local _, ns = ...
 local colors = ns.colors
 
 local MAX_LINE = 255
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
-local SLOT_BARS = { -- what AllForOne calls bars 2-5, and the game's keybind for each button
+local SLOT_BARS = { -- what AllForOne calls bars 1-5, and the game's keybind for each button
+	{ prefix = "ActionButton", command = "ACTIONBUTTON", label = "Bar 1", paged = true },
 	{ prefix = "MultiBarBottomLeftButton", command = "MULTIACTIONBAR1BUTTON", label = "Bar 2" },
 	{ prefix = "MultiBarBottomRightButton", command = "MULTIACTIONBAR2BUTTON", label = "Bar 3" },
 	{ prefix = "MultiBarRightButton", command = "MULTIACTIONBAR3BUTTON", label = "Right bar 1" },
@@ -44,9 +46,31 @@ local function SlotInfo(slot)
 	end
 end
 
-local function SlotLabel(slot)
-	local bar, n = SlotInfo(slot)
-	return bar and (bar.label .. ", button " .. n)
+-- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)"
+local function SlotLabel(m)
+	local bar, n = SlotInfo(m and m.slot)
+	if not bar then return end
+	local text = bar.label .. ", button " .. n
+	if bar.paged then
+		if m.bonus then
+			text = text .. " (" .. (m.pageName or ("form page " .. m.bonus)) .. ")"
+		elseif (m.page or 1) ~= 1 then
+			text = text .. " (page " .. m.page .. ")"
+		end
+	end
+	return text
+end
+
+-- same button of the same page?
+local function SamePlace(a, b)
+	return a.slot ~= nil and a.slot == b.slot and a.bonus == b.bonus and (a.page or 1) == (b.page or 1)
+end
+
+-- bar 1: when this macro's page is the one showing
+local ANY_FORM = "[bonusbar:1][bonusbar:2][bonusbar:3][bonusbar:4][bonusbar:5]"
+local function PageCondition(m, yes, no)
+	if m.bonus then return format("[bonusbar:%d] %s; %s", m.bonus, yes, no) end
+	return format("%s %s; [actionbar:%d] %s; %s", ANY_FORM, no, m.page or 1, yes, no)
 end
 
 local function ShortKey(text)
@@ -240,16 +264,76 @@ local function ApplyBindings()
 	ClearOverrideBindings(bindOwner)
 	for i, m in ipairs(List()) do
 		local name = "AFOExtraMacro" .. i
-		for _, key in ipairs(SlotKeys(m.slot)) do
-			SetOverrideBindingClick(bindOwner, true, key, name, "LeftButton")
+		local bar = SlotInfo(m.slot)
+		if bar and not bar.paged then
+			for _, key in ipairs(SlotKeys(m.slot)) do
+				SetOverrideBindingClick(bindOwner, true, key, name, "LeftButton")
+			end
 		end
 		if m.key and m.key ~= "" then SetOverrideBindingClick(bindOwner, true, m.key, name, "LeftButton") end
 	end
 end
 
+-- Bar 1: the slot's keybind must reach the macro only while its page shows (in Cat Form the
+-- same key belongs to the cat page). A secure handler switches the binding on and off with
+-- the page, also in combat.
+local function Binder(b)
+	if b.binder then return b.binder end
+	local f = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
+	f:SetAttribute("button", b:GetName())
+	f:SetAttribute("_onstate-page", [[
+		self:ClearBindings()
+		if newstate == "on" then
+			local i = 1
+			local key = self:GetAttribute("key" .. i)
+			while key do
+				self:SetBindingClick(true, key, self:GetAttribute("button"))
+				i = i + 1
+				key = self:GetAttribute("key" .. i)
+			end
+		end
+	]])
+	b.binder = f
+	return f
+end
+
+local function StopPaging(b)
+	if not b.paged then return end
+	b.paged = nil
+	UnregisterStateDriver(b, "visibility")
+	if b.binder then
+		UnregisterStateDriver(b.binder, "page")
+		ClearOverrideBindings(b.binder)
+	end
+end
+
+local function PlacePaged(b, m, n)
+	local normal = _G["ActionButton" .. n]
+	local anchor = (m.bonus and _G["BonusActionButton" .. n]) or normal
+	b:SetParent(normal:GetParent())
+	b:SetAllPoints(anchor)
+	b:SetFrameStrata(anchor:GetFrameStrata())
+	b:SetFrameLevel(math.max(anchor:GetFrameLevel(), normal:GetFrameLevel()) + 6)
+	b.paged = true
+	RegisterStateDriver(b, "visibility", PageCondition(m, "show", "hide"))
+	local binder = Binder(b)
+	UnregisterStateDriver(binder, "page")
+	ClearOverrideBindings(binder)
+	local keys = SlotKeys(m.slot)
+	for i = 1, 8 do binder:SetAttribute("key" .. i, keys[i]) end
+	binder:SetAttribute("state-page", "init") -- so the driver below always applies its state
+	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off"))
+end
+
 local function Place(b, m)
+	local bar, n = SlotInfo(m and m.slot)
 	local slot = m and m.slot and _G[m.slot]
 	b:ClearAllPoints()
+	if bar and bar.paged and slot then
+		PlacePaged(b, m, n)
+		return
+	end
+	StopPaging(b)
 	if slot then
 		b:SetParent(slot:GetParent())
 		b:SetAllPoints(slot)
@@ -289,9 +373,23 @@ ns.ApplyExtraMacros = Apply
 
 ns:Listen("LOGIN", Apply)
 -- you changed your keybinds: bar slots follow (but not for our own binding changes)
+local lastKeys
+local function KeySignature()
+	local t = {}
+	for _, bar in ipairs(SLOT_BARS) do
+		for n = 1, 12 do
+			local a, b2 = GetBindingKey(bar.command .. n)
+			t[#t + 1] = (a or "") .. "," .. (b2 or "")
+		end
+	end
+	return table.concat(t, ";")
+end
 ns:On("UPDATE_BINDINGS", function()
 	if not ns.db or GetTime() - bindGuard < 1 then return end
-	ns:SafeCall(ApplyBindings)
+	local sig = KeySignature()
+	if sig == lastKeys then return end
+	lastKeys = sig
+	ns:SafeCall(ApplyAll)
 end)
 
 ----------------------------------------------------------------------
@@ -371,7 +469,7 @@ local function StopCapture()
 	if capture then capture:Hide() end
 end
 
--- click a button on bars 2-5 to put the macro there
+-- click a button on any bar to put the macro there
 local function StartPicking()
 	local m = Current()
 	if not m then return end
@@ -386,6 +484,7 @@ local function StartPicking()
 					p:SetFrameStrata("FULLSCREEN_DIALOG")
 					p:SetAllPoints(slot)
 					p.slotName = bar.prefix .. n
+					p.paged = bar.paged
 					p.bar = slot:GetParent()
 					p.fill = p:CreateTexture(nil, "BACKGROUND")
 					p.fill:SetAllPoints(p)
@@ -398,14 +497,29 @@ local function StartPicking()
 					p:SetScript("OnClick", function(self)
 						local cur = Current()
 						if not cur then return StopPicking() end
-						for _, other in ipairs(List()) do
-							if other ~= cur and other.slot == self.slotName then other.slot = nil end
+						cur.slot, cur.bonus, cur.page, cur.pageName = self.slotName, nil, nil, nil
+						if self.paged then
+							-- bar 1: the page showing now (form / stance page, or bar page 1-6)
+							local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
+							if offset > 0 then
+								cur.bonus = offset
+								local form = GetShapeshiftForm and GetShapeshiftForm() or 0
+								if form > 0 and GetShapeshiftFormInfo then
+									local _, formName = GetShapeshiftFormInfo(form)
+									cur.pageName = formName
+								end
+							else
+								cur.page = GetActionBarPage and GetActionBarPage() or 1
+							end
 						end
-						cur.slot = self.slotName
+						for _, other in ipairs(List()) do
+							if other ~= cur and SamePlace(other, cur) then other.slot, other.bonus, other.page, other.pageName = nil, nil, nil, nil end
+						end
 						StopPicking()
 						Apply()
 						Refresh()
-						Status("On " .. SlotLabel(self.slotName) .. ". Its keybind now runs this macro.")
+						Status("On " .. SlotLabel(cur) .. ". Its keybind now runs this macro" ..
+							(self.paged and " while that page shows." or "."))
 					end)
 					p:Hide()
 					pickers[#pickers + 1] = p
@@ -413,8 +527,18 @@ local function StartPicking()
 			end
 		end
 	end
+	-- what's on each button now (bar 1: on the page showing now)
+	local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
+	local here = { bonus = offset > 0 and offset or nil, page = offset > 0 and nil or (GetActionBarPage and GetActionBarPage() or 1) }
 	local taken = {}
-	for _, other in ipairs(List()) do if other.slot then taken[other.slot] = true end end
+	for _, other in ipairs(List()) do
+		if other.slot then
+			local bar = SlotInfo(other.slot)
+			if not (bar and bar.paged) or (other.bonus == here.bonus and (other.page or 1) == (here.page or 1)) then
+				taken[other.slot] = true
+			end
+		end
+	end
 	local shown = 0
 	for _, p in ipairs(pickers) do
 		if p.bar and p.bar:IsVisible() then
@@ -430,9 +554,9 @@ local function StartPicking()
 		end
 	end
 	if shown == 0 then
-		Status("Bars 2-5 aren't shown. Turn them on (AllForOne action bars, or Interface → Action Bars).", true)
+		Status("No action bars are shown.", true)
 	else
-		Status("Click a button on bars 2-5 (orange = has a macro). Bar 1 isn't offered: it changes with forms. Esc to cancel.")
+		Status("Click a button on any bar (orange = has a macro). On bar 1 it goes on the page showing now (Cat Form, a stance, or the normal bar), like normal macros.")
 	end
 end
 
@@ -675,7 +799,7 @@ local function BuildWindow()
 	win.unplace = Button(win, "TAKE OFF BAR", bw, function()
 		local m = Current()
 		if not m or not m.slot then return end
-		m.slot = nil
+		m.slot, m.bonus, m.page, m.pageName = nil, nil, nil, nil
 		Apply()
 		Refresh()
 		Status("Taken off the bar. The slot shows what it had before.")
@@ -714,7 +838,7 @@ Refresh = function()
 			row.index = i
 			row.name:SetText(m.name ~= "" and m.name or "(no name)")
 			local where = {}
-			if m.slot then where[#where + 1] = SlotLabel(m.slot) or m.slot end
+			if m.slot then where[#where + 1] = SlotLabel(m) or m.slot end
 			if m.key then where[#where + 1] = "key " .. m.key end
 			row.where:SetText(#where > 0 and table.concat(where, " · ") or "not placed yet")
 			if i == selected then
@@ -740,7 +864,7 @@ Refresh = function()
 	if not win.body:HasFocus() then win.body:SetText(m.body or "") end
 	UpdateCounter()
 	local where = {}
-	where[#where + 1] = m.slot and ("On " .. (SlotLabel(m.slot) or m.slot)) or "Not on a bar"
+	where[#where + 1] = m.slot and ("On " .. (SlotLabel(m) or m.slot)) or "Not on a bar"
 	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
 	win.where:SetText(table.concat(where, "  ·  "))
 end
