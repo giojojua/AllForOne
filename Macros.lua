@@ -726,25 +726,15 @@ local function MoveInList(m, gap)
 	Status("Moved.")
 end
 
--- the bar button under the mouse lights up while dragging, like dragging a spell from the
--- spellbook (white glow + gold edge)
+-- the bar button under the mouse lights up while dragging, with the game's own button
+-- highlight (the soft blue-white square you see dragging a spell from the spellbook)
 local hover = CreateFrame("Frame", nil, UIParent)
 hover:SetFrameStrata("FULLSCREEN_DIALOG")
 hover:Hide()
-local function Edge(point1, point2, w, h)
-	local t = hover:CreateTexture(nil, "OVERLAY")
-	t:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 1)
-	t:SetPoint(point1)
-	t:SetPoint(point2)
-	if w then t:SetWidth(w) else t:SetHeight(h) end
-end
-hover.fill = hover:CreateTexture(nil, "ARTWORK")
-hover.fill:SetAllPoints(hover)
-hover.fill:SetTexture(1, 1, 1, 0.3)
-Edge("TOPLEFT", "TOPRIGHT", nil, 2)
-Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 2)
-Edge("TOPLEFT", "BOTTOMLEFT", 2, nil)
-Edge("TOPRIGHT", "BOTTOMRIGHT", 2, nil)
+hover.glow = hover:CreateTexture(nil, "OVERLAY")
+hover.glow:SetAllPoints(hover)
+hover.glow:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+hover.glow:SetBlendMode("ADD")
 
 carry:SetScript("OnUpdate", function(self)
 	local x, y = GetCursorPosition()
@@ -757,8 +747,7 @@ carry:SetScript("OnUpdate", function(self)
 		if hover.target ~= target then
 			hover.target = target
 			hover:ClearAllPoints()
-			hover:SetPoint("TOPLEFT", target, "TOPLEFT", -1, 1)
-			hover:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 1, -1)
+			hover:SetAllPoints(target)
 		end
 		hover:Show()
 	else
