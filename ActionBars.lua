@@ -460,6 +460,16 @@ local function Build()
 			for i = 1, 12 do _G["ActionButton" .. i]:SetAlpha(0) end
 		end
 	end)
+	-- Form / stance pages (cat, bear, stealth, stances, possess) come and go with a secure state
+	-- driver. Blizzard slides that page in and out, and dropping a form and taking it again in
+	-- the same moment (powershifting) let the "slide out" finish after the new form was up:
+	-- you were in Cat Form with the normal bar showing.
+	Step(function()
+		BonusActionBarFrame:UnregisterEvent("UPDATE_BONUS_ACTIONBAR")
+		BonusActionBarFrame:SetScript("OnUpdate", nil)
+		RegisterStateDriver(BonusActionBarFrame, "visibility",
+			"[bonusbar:1][bonusbar:2][bonusbar:3][bonusbar:4][bonusbar:5] show; hide")
+	end)
 	Step(function() Row("MultiBarBottomLeftButton", bar2) end)
 	Step(function() Row("MultiBarBottomRightButton", bar3) end)
 	Step(function() Row("MultiBarRightButton", right1, true) end)
