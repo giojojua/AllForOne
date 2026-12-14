@@ -125,12 +125,14 @@ local function Resolve(body)
 	end
 end
 
--- kind ("spell" / "item" / "slot"), name, icon, cooldown start, duration, count
+-- kind ("spell" / "item" / "slot"), name, icon, cooldown start, duration, count, enable
+-- (enable 0 = the cooldown starts later: Prowl / Stealth while you're in it, a potion in
+-- combat... the game shows no swirl then)
 local function Info(v)
 	local invSlot = tonumber(v)
 	if invSlot then
-		local start, dur = GetInventoryItemCooldown("player", invSlot)
-		return "slot", invSlot, GetInventoryItemTexture("player", invSlot), start, dur
+		local start, dur, enable = GetInventoryItemCooldown("player", invSlot)
+		return "slot", invSlot, GetInventoryItemTexture("player", invSlot), start, dur, nil, enable
 	end
 	-- "Mangle (Cat)()" -> "Mangle (Cat)", "Polymorph(Rank 1)" -> "Polymorph" (a name's own
 	-- brackets like "(Cat)" stay: cutting them gave the talent's old, blurry Mangle icon)
@@ -138,16 +140,16 @@ local function Info(v)
 	plain = plain:gsub("%s*%([^()]*%d[^()]*%)%s*$", "")
 	local icon = GetSpellTexture(plain) or GetSpellTexture(v)
 	if icon then
-		local start, dur = GetSpellCooldown(plain)
-		if not start then start, dur = GetSpellCooldown(v) end
-		return "spell", plain, icon, start, dur
+		local start, dur, enable = GetSpellCooldown(plain)
+		if not start then start, dur, enable = GetSpellCooldown(v) end
+		return "spell", plain, icon, start, dur, nil, enable
 	end
 	local name, link, _, _, _, _, _, _, _, tex = GetItemInfo(v)
 	if tex then
 		local id = link and tonumber(link:match("item:(%d+)"))
-		local start, dur
-		if id then start, dur = GetItemCooldown(id) end
-		return "item", name, tex, start, dur, GetItemCount(name)
+		local start, dur, enable
+		if id then start, dur, enable = GetItemCooldown(id) end
+		return "item", name, tex, start, dur, GetItemCount(name), enable
 	end
 end
 
@@ -220,6 +222,10 @@ local function NewButton(name)
 	pushed:SetTexture(1, 1, 1, 0.25)
 	pushed:SetAllPoints(b)
 	b:SetPushedTexture(pushed)
+	b.active = b:CreateTexture(nil, "OVERLAY")
+	b.active:SetAllPoints(b)
+	b.active:SetTexture(1, 1, 1, 0.22)
+	b.active:Hide()
 	local top = CreateFrame("Frame", nil, b) -- text above the cooldown swirl
 	top:SetAllPoints(b)
 	top:SetFrameLevel(b.cd:GetFrameLevel() + 2)
@@ -282,14 +288,16 @@ local function UpdateLook(b)
 	local m = b.macro
 	if not m then return end
 	local v, unit = Resolve(m.body)
-	local kind, name, icon, start, dur, count
-	if v then kind, name, icon, start, dur, count = Info(v) end
+	local kind, name, icon, start, dur, count, enable
+	if v then kind, name, icon, start, dur, count, enable = Info(v) end
 	b.icon:SetTexture(m.icon or icon or QUESTION)
-	start, dur = start or 0, dur or 0
-	if b.cdStart ~= start or b.cdDur ~= dur then
-		b.cdStart, b.cdDur = start, dur
-		CooldownFrame_SetTimer(b.cd, start, dur, (start > 0 and dur > 0) and 1 or 0)
+	start, dur, enable = start or 0, dur or 0, enable or 1
+	if b.cdStart ~= start or b.cdDur ~= dur or b.cdEnable ~= enable then
+		b.cdStart, b.cdDur, b.cdEnable = start, dur, enable
+		CooldownFrame_SetTimer(b.cd, start, dur, enable)
 	end
+	-- lit like a normal button while the spell is active / queued (Prowl, Stealth, auto attack...)
+	if kind == "spell" and IsCurrentSpell and IsCurrentSpell(name) then b.active:Show() else b.active:Hide() end
 	local state = "normal"
 	if ns.db.usableColors ~= false then
 		local target = unit or "target"
@@ -449,7 +457,7 @@ local function ApplyAll()
 		for _, place in ipairs(Places(m)) do
 			k = k + 1
 			local b = GetButton(k)
-			b.macro, b.place, b.labelFor, b.cdStart = m, place, nil, nil
+			b.macro, b.place, b.labelFor, b.cdStart, b.cdEnable = m, place, nil, nil, nil
 			b:SetAttribute("macrotext", m.body or "")
 			Place(b, place)
 		end
