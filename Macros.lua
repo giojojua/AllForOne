@@ -60,11 +60,13 @@ local function Places(m)
 end
 
 -- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)"
-local function SlotLabel(m)
+local function SlotLabel(m, everyForm)
 	local bar, n = SlotInfo(m and m.slot)
 	if not bar then return end
 	local text = bar.label .. ", button " .. n
-	if bar.paged then
+	if bar.paged and everyForm then
+		text = text .. " (every form)"
+	elseif bar.paged then
 		if m.bonus then
 			text = text .. " (" .. (m.pageName or ("form page " .. m.bonus)) .. ")"
 		elseif (m.page or 1) ~= 1 then
@@ -81,7 +83,8 @@ end
 
 -- bar 1: when this macro's page is the one showing
 local ANY_FORM = "[bonusbar:1][bonusbar:2][bonusbar:3][bonusbar:4][bonusbar:5]"
-local function PageCondition(m, yes, no)
+local function PageCondition(m, yes, no, everyForm)
+	if everyForm then return yes end -- "Bar 1 in every form": always this macro
 	if m.bonus then return format("[bonusbar:%d] %s; %s", m.bonus, yes, no) end
 	return format("%s %s; [actionbar:%d] %s; %s", ANY_FORM, no, m.page or 1, yes, no)
 end
@@ -129,11 +132,14 @@ local function Info(v)
 		local start, dur = GetInventoryItemCooldown("player", invSlot)
 		return "slot", invSlot, GetInventoryItemTexture("player", invSlot), start, dur
 	end
-	local plain = v:gsub("%s*%(.-%)%s*$", "") -- "Polymorph(Rank 1)" -> "Polymorph"
-	local icon = GetSpellTexture(v) or GetSpellTexture(plain)
+	-- "Mangle (Cat)()" -> "Mangle (Cat)", "Polymorph(Rank 1)" -> "Polymorph" (a name's own
+	-- brackets like "(Cat)" stay: cutting them gave the talent's old, blurry Mangle icon)
+	local plain = v:gsub("%(%)%s*$", "")
+	plain = plain:gsub("%s*%([^()]*%d[^()]*%)%s*$", "")
+	local icon = GetSpellTexture(plain) or GetSpellTexture(v)
 	if icon then
-		local start, dur = GetSpellCooldown(v)
-		if not start then start, dur = GetSpellCooldown(plain) end
+		local start, dur = GetSpellCooldown(plain)
+		if not start then start, dur = GetSpellCooldown(v) end
 		return "spell", plain, icon, start, dur
 	end
 	local name, link, _, _, _, _, _, _, _, tex = GetItemInfo(v)
@@ -235,6 +241,21 @@ local function NewButton(name)
 		StartCarry(self.macro, self.place)
 	end)
 	b:SetScript("OnDragStop", function() EndCarry() end)
+	-- something on the cursor (spell from the spellbook, item, normal macro): it replaces this
+	-- macro on the button, like on a normal button
+	b:SetScript("OnReceiveDrag", function(self) if ns.MacroReceiveOnto then ns.MacroReceiveOnto(self) end end)
+	b:SetScript("PreClick", function(self)
+		if not InCombatLockdown() and GetCursorInfo() and self.place then
+			self.swapping = true
+			self:SetAttribute("type", nil) -- this click places what's on the cursor instead
+		end
+	end)
+	b:SetScript("PostClick", function(self)
+		if not self.swapping then return end
+		self.swapping = nil
+		self:SetAttribute("type", "macro")
+		if ns.MacroReceiveOnto then ns.MacroReceiveOnto(self) end
+	end)
 	return b
 end
 
@@ -369,20 +390,22 @@ end
 
 local function PlacePaged(b, m, n)
 	local normal = _G["ActionButton" .. n]
-	local anchor = (m.bonus and _G["BonusActionButton" .. n]) or normal -- m = the place
+	local bonus = _G["BonusActionButton" .. n]
+	local anchor = (m.bonus and bonus) or normal -- m = the place
+	local every = b.macro and b.macro.everyForm
 	b:SetParent(normal:GetParent())
 	b:SetAllPoints(anchor)
 	b:SetFrameStrata(anchor:GetFrameStrata())
-	b:SetFrameLevel(math.max(anchor:GetFrameLevel(), normal:GetFrameLevel()) + 6)
+	b:SetFrameLevel(math.max(anchor:GetFrameLevel(), normal:GetFrameLevel(), bonus and bonus:GetFrameLevel() or 0) + 6)
 	b.paged = true
-	RegisterStateDriver(b, "visibility", PageCondition(m, "show", "hide"))
+	RegisterStateDriver(b, "visibility", PageCondition(m, "show", "hide", every))
 	local binder = Binder(b)
 	UnregisterStateDriver(binder, "page")
 	ClearOverrideBindings(binder)
 	local keys = SlotKeys(m.slot)
 	for i = 1, 8 do binder:SetAttribute("key" .. i, keys[i]) end
 	binder:SetAttribute("state-page", "init") -- so the driver below always applies its state
-	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off"))
+	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off", every))
 end
 
 local function Place(b, m)
@@ -536,7 +559,24 @@ local function UpdateCounter()
 	if longest > MAX_LINE then win.counter:SetTextColor(1, 0.45, 0.35) else win.counter:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3]) end
 end
 
--- put a macro on a bar button (bar 1: on the page showing now: form / stance page, or bar page 1-6)
+-- the game's action slot under a place (bar 1 pages: 1-72 normal pages, 73-120 form pages;
+-- bars 2-5 are pages 6, 5, 3, 4)
+local MULTI_PAGE = { MultiBarBottomLeftButton = 6, MultiBarBottomRightButton = 5, MultiBarRightButton = 3, MultiBarLeftButton = 4 }
+local function ActionIDFor(place)
+	local bar, n = SlotInfo(place and place.slot)
+	if not bar then return end
+	if bar.paged then
+		if place.bonus then return (6 + place.bonus - 1) * 12 + n end
+		return ((place.page or 1) - 1) * 12 + n
+	end
+	local b = _G[place.slot]
+	if b and type(b.action) == "number" then return b.action end
+	return (MULTI_PAGE[bar.prefix] - 1) * 12 + n
+end
+
+-- put a macro on a bar button (bar 1: on the page showing now: form / stance page, or bar page 1-6).
+-- Like the game: what was on that button comes to the mouse so you can put it elsewhere
+-- (another extra macro: on our drag icon; a spell, item or normal macro: on the game cursor).
 local function PlaceOn(m, slotName, paged, moving)
 	if not m or not slotName then return end
 	local place = { slot = slotName }
@@ -547,6 +587,9 @@ local function PlaceOn(m, slotName, paged, moving)
 			local form = GetShapeshiftForm and GetShapeshiftForm() or 0
 			if form > 0 and GetShapeshiftFormInfo then
 				local _, formName = GetShapeshiftFormInfo(form)
+				-- druids: Prowl has its own page (Cat Form = page 1, Cat Form + Prowl = page 2)
+				local _, class = UnitClass("player")
+				if class == "DRUID" and offset == 2 then formName = (formName or "Cat Form") .. " + " .. (GetSpellInfo(5215) or "Prowl") end
 				place.pageName = formName
 			end
 		else
@@ -555,18 +598,36 @@ local function PlaceOn(m, slotName, paged, moving)
 	end
 	-- whatever sat on that button before (another macro, or this one) makes room;
 	-- a macro dragged from another button leaves that one
+	local displaced
 	for _, other in ipairs(List()) do
 		local places = Places(other)
 		for i = #places, 1, -1 do
-			if SamePlace(places[i], place) or places[i] == moving then table.remove(places, i) end
+			if SamePlace(places[i], place) or places[i] == moving then
+				if other ~= m and places[i] ~= moving then displaced = other end
+				table.remove(places, i)
+			end
 		end
 	end
 	local places = Places(m)
 	places[#places + 1] = place
 	Apply()
 	Refresh()
-	Status("On " .. SlotLabel(place) .. ". Its keybind now runs this macro" .. (paged and " while that page shows." or ".") ..
-		(#places > 1 and (" It's on " .. #places .. " buttons now.") or ""))
+	local text = "On " .. SlotLabel(place, m.everyForm) .. ". Its keybind now runs this macro" ..
+		((paged and not m.everyForm) and " while that page shows." or ".")
+	if displaced and #Places(displaced) == 0 then
+		StartCarry(displaced, nil, true, text .. " \"" .. (displaced.name or "") ..
+			"\" was there: it's on your mouse now. Click a button to put it there, right-click to leave it off the bars.")
+		return
+	end
+	-- the spell / item / macro that was in the game's slot: onto the cursor, like swapping buttons
+	local id = ActionIDFor(place)
+	if id and HasAction(id) and not InCombatLockdown() and not GetCursorInfo() then
+		PickupAction(id)
+		text = text .. " What was on that button is on your cursor: click a button to put it there, or drop it on the ground to remove it."
+	elseif #places > 1 then
+		text = text .. " It's on " .. #places .. " buttons now."
+	end
+	Status(text)
 end
 
 local function RemovePlace(m, place)
@@ -635,11 +696,45 @@ local function MoveInList(m, gap)
 	Status("Moved.")
 end
 
+-- the bar button under the mouse lights up while dragging, like dragging a spell from the
+-- spellbook (white glow + gold edge)
+local hover = CreateFrame("Frame", nil, UIParent)
+hover:SetFrameStrata("FULLSCREEN_DIALOG")
+hover:Hide()
+local function Edge(point1, point2, w, h)
+	local t = hover:CreateTexture(nil, "OVERLAY")
+	t:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 1)
+	t:SetPoint(point1)
+	t:SetPoint(point2)
+	if w then t:SetWidth(w) else t:SetHeight(h) end
+end
+hover.fill = hover:CreateTexture(nil, "ARTWORK")
+hover.fill:SetAllPoints(hover)
+hover.fill:SetTexture(1, 1, 1, 0.3)
+Edge("TOPLEFT", "TOPRIGHT", nil, 2)
+Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 2)
+Edge("TOPLEFT", "BOTTOMLEFT", 2, nil)
+Edge("TOPRIGHT", "BOTTOMRIGHT", 2, nil)
+
 carry:SetScript("OnUpdate", function(self)
 	local x, y = GetCursorPosition()
 	local sc = UIParent:GetEffectiveScale()
 	self:ClearAllPoints()
 	self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
+	local slot = SlotAtCursor()
+	local target = slot and _G[slot]
+	if target then
+		if hover.target ~= target then
+			hover.target = target
+			hover:ClearAllPoints()
+			hover:SetPoint("TOPLEFT", target, "TOPLEFT", -1, 1)
+			hover:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 1, -1)
+		end
+		hover:Show()
+	else
+		hover.target = nil
+		hover:Hide()
+	end
 	-- over the list (and dragged from it): a line shows where the macro will go
 	if win and win.dropLine then
 		local _, gap = nil, nil
@@ -655,22 +750,34 @@ carry:SetScript("OnUpdate", function(self)
 end)
 local carrying, carryFromBar -- the macro, and the place it was dragged from (if from a bar)
 
-StartCarry = function(m, fromBar)
+-- after a swap the macro rides on the mouse until the next click (like a spell on the cursor):
+-- left-click puts it on the button under the mouse, right-click leaves it off the bars
+local catcher = CreateFrame("Button", nil, UIParent)
+catcher:SetAllPoints(UIParent)
+catcher:SetFrameStrata("FULLSCREEN")
+catcher:RegisterForClicks("AnyUp")
+catcher:Hide()
+
+StartCarry = function(m, fromBar, clickMode, message)
 	if not m then return end
 	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
 	carrying, carryFromBar = m, fromBar
 	carry.icon:SetTexture(MacroIcon(m))
-	carry.fromList = not fromBar
+	carry.fromList = not fromBar and not clickMode
 	carry:Show()
-	Status("Let go over any action bar button." ..
-		(fromBar and " Anywhere else takes it off that button." or " Or on the list to move it there."))
+	if clickMode then catcher:Show() else catcher:Hide() end
+	Status(message or ("Let go over any action bar button." ..
+		(fromBar and " Anywhere else takes it off that button." or " Or on the list to move it there.")))
 end
 EndCarry = function()
 	local m, fromBar = carrying, carryFromBar
 	carrying, carryFromBar = nil, nil
 	local fromList = carry.fromList
 	carry:Hide()
+	catcher:Hide()
 	if win and win.dropLine then win.dropLine:Hide() end
+	hover.target = nil
+	hover:Hide()
 	if not m then return end
 	local gap = fromList and ListGapAtCursor()
 	if gap then return MoveInList(m, gap) end -- reordering works in combat too (it's only the list)
@@ -687,6 +794,35 @@ EndCarry = function()
 		Status("")
 	end
 end
+
+catcher:SetScript("OnClick", function(_, button)
+	if button == "RightButton" then
+		carrying, carryFromBar = nil, nil
+		carry:Hide()
+		catcher:Hide()
+		hover.target = nil
+		hover:Hide()
+		Status("Left off the bars (it's still in your list).")
+	else
+		EndCarry()
+	end
+end)
+
+-- a spell / item / normal macro dropped (or clicked) onto one of our macro buttons: it goes into
+-- that button like on any other, and our macro comes onto the mouse to be put somewhere else
+local function ReceiveOnto(b)
+	if InCombatLockdown() or not GetCursorInfo() then return end
+	local m, place = b.macro, b.place
+	local id = ActionIDFor(place)
+	if not (m and place and id) then return end
+	PlaceAction(id)
+	RemovePlace(m, place)
+	Apply()
+	Refresh()
+	StartCarry(m, nil, true, "\"" .. (m.name or "") ..
+		"\" is on your mouse now: click a button to put it there, right-click to leave it off the bars.")
+end
+ns.MacroReceiveOnto = ReceiveOnto
 
 local function StopPicking()
 	if pickers then for _, p in ipairs(pickers) do p:Hide() end end
@@ -1086,13 +1222,35 @@ local function BuildWindow()
 		Status("Key cleared.")
 	end)
 	win.unbind:SetPoint("LEFT", win.bind, "RIGHT", 8, 0)
+	-- bar 1 normally follows your form (like normal macros); macros that shift forms (Cat Form,
+	-- then Prowl) are handier on a button that stays in every form
+	win.every = Button(win, "", ew, function()
+		local m = Current()
+		if not m then return end
+		m.everyForm = not m.everyForm or nil
+		Apply()
+		Refresh()
+		Status(m.everyForm and "On bar 1 this macro now stays in every form: caster, Cat Form, Prowl, Bear Form..."
+			or "On bar 1 this macro is only on the page you put it on (like normal macros).")
+	end)
+	win.every:SetPoint("TOPLEFT", win.place, "BOTTOMLEFT", 0, -8)
+	win.every:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3])
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("Bar 1 changes with your form (Cat Form, Prowl, Bear Form, stances).", 1, 1, 1)
+		GameTooltip:AddLine("Off: the macro is only on the page you put it on, like normal macros.", 0.7, 0.7, 0.7)
+		GameTooltip:AddLine("On: it stays on its bar 1 buttons in every form, with the same key", 0.7, 0.7, 0.7)
+		GameTooltip:AddLine("(good for macros that shift forms, e.g. Cat Form then Prowl).", 0.7, 0.7, 0.7)
+		GameTooltip:Show()
+	end)
+	win.every:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 1, 1); GameTooltip:Hide() end)
 
 	win.status = Text(win, 12, false, colors.muted)
 	win.status:SetPoint("BOTTOMLEFT", PAD, PAD)
 	win.status:SetPoint("RIGHT", -PAD, 0)
 
 	win.editor = { win.icon, nameLabel, win.name, bodyLabel, scrollBg, win.counter, whereLabel, win.where,
-		win.place, win.unplace, win.bind, win.unbind }
+		win.place, win.unplace, win.bind, win.unbind, win.every }
 	win:Hide() -- new frames start shown: hidden here, so the first open really opens it
 end
 
@@ -1112,7 +1270,7 @@ Refresh = function()
 			local where = {}
 			local places = Places(m)
 			if #places == 1 then
-				where[#where + 1] = SlotLabel(places[1]) or places[1].slot
+				where[#where + 1] = SlotLabel(places[1], m.everyForm) or places[1].slot
 			elseif #places > 1 then
 				where[#where + 1] = #places .. " buttons"
 			end
@@ -1147,9 +1305,10 @@ Refresh = function()
 	UpdateCounter()
 	local where = {}
 	local labels = {}
-	for _, place in ipairs(Places(m)) do labels[#labels + 1] = SlotLabel(place) or place.slot end
+	for _, place in ipairs(Places(m)) do labels[#labels + 1] = SlotLabel(place, m.everyForm) or place.slot end
 	where[#where + 1] = #labels > 0 and ("On " .. table.concat(labels, ", ")) or "Not on a bar"
 	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
+	win.every.text:SetText(m.everyForm and "BAR 1 IN EVERY FORM: ON" or "BAR 1 IN EVERY FORM: OFF  (follows your form, like normal macros)")
 	win.where:SetText(table.concat(where, "  ·  "))
 end
 
