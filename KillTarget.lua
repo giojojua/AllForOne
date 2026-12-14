@@ -4,10 +4,13 @@
 --
 -- What raises a score: low health, PvP trinket used, big defensives on cooldown, weak
 -- defensive kit (class/spec), no stun diminishing returns yet, their healer crowd-controlled.
--- What lowers it: immune right now (Divine Shield, Ice Block, Deterrence...), a defensive up.
--- Your team counts too: Mass Dispel / Shattering Throw make Ice Block and Divine Shield
--- removable, cloth targets are better for melee teams, and Hand of Protection only matters
--- against physical damage.
+-- What lowers it: immune right now (Divine Shield, Ice Block, Deterrence, Cyclone...), a
+-- defensive up. Your team counts too: who your teammates are already hitting, Mass Dispel /
+-- Shattering Throw (when ready) make Ice Block and Divine Shield removable, cloth targets are
+-- better for melee teams, and defensives that only stop spells (Cloak, Anti-Magic Shell) or
+-- only physical damage (Evasion, Hand of Protection) count by your team's kind of damage.
+-- Their healer's protection cooldowns (Pain Suppression, Guardian Spirit...) on cooldown make
+-- everyone on their team easier.
 -- It only knows what the addon can see (cooldowns, auras, health, DR) — no positioning or
 -- line of sight — so it's a strong hint, not an order.
 local _, ns = ...
@@ -47,10 +50,19 @@ local DEFENSIVES = {
 
 -- Active right now: hard immunities force a SWAP; the rest just lower the score
 local IMMUNE = { 642, 45438, 19263, 10278 } -- Divine Shield, Ice Block, Deterrence, Hand of Protection
+local IMMUNE_DEBUFFS = { 33786 }             -- Cyclone: no damage gets through either
+-- { score lowered by, "magic" = only stops spells / "physical" = only stops physical damage }
 local REDUCERS = {
-	[31224] = 30, [47585] = 40, [33206] = 40, [47788] = 30, [48792] = 20, [871] = 30,
-	[26669] = 15, [22812] = 10, [61336] = 20, [498] = 25, [30823] = 15,
+	[31224] = { 30, "magic", immune = true }, [48707] = { 30, "magic" }, [26669] = { 15, "physical" }, -- Cloak, Anti-Magic Shell, Evasion
+	[47585] = { 40 }, [33206] = { 40 }, [47788] = { 30 }, [48792] = { 20 }, [871] = { 30 },
+	[22812] = { 10 }, [61336] = { 20 }, [498] = { 25 }, [30823] = { 15 },
 }
+-- the same kinds for a defensive on cooldown (Cloak down means little to a melee team)
+local DEF_KIND = { [31224] = "magic", [48707] = "magic", [26669] = "physical" }
+-- their healer's cooldowns that protect a teammate: on cooldown, the others are easier
+local EXTERNALS = {
+	{ 33206, 10 }, { 47788, 10 }, { 6940, 6 }, { 10278, 8, "physical" },
+} -- Pain Suppression, Guardian Spirit, Hand of Sacrifice, Hand of Protection (only stops physical)
 
 local names = {}   -- built at login: spell id -> localized name
 local function N(id)
@@ -109,15 +121,32 @@ local function Read(e)
 	local now = GetTime()
 	for _, id in ipairs(DEFENSIVES[e.class or ""] or {}) do
 		local c = cds and cds[N(id)]
-		if c and c.start and c.start + c.dur > now then e.downs[#e.downs + 1] = N(id) end
+		if c and c.start and c.start + c.dur > now then e.downs[#e.downs + 1] = { id = id, name = N(id) } end
 	end
 	-- immune / defensive up right now
-	e.immune, e.immuneId, e.reduce, e.upName = nil, nil, 0, nil
+	e.immune, e.immuneId, e.ups = nil, nil, {}
 	for _, id in ipairs(IMMUNE) do
 		if HasAura(u, id) then e.immune, e.immuneId = N(id), id break end
 	end
-	for id, amount in pairs(REDUCERS) do
-		if amount > e.reduce and HasAura(u, id) then e.reduce, e.upName = amount, N(id) end
+	if not e.immune then
+		for _, id in ipairs(IMMUNE_DEBUFFS) do
+			if HasAura(u, id, "HARMFUL") then e.immune, e.immuneId = N(id), id break end
+		end
+	end
+	for id, r in pairs(REDUCERS) do
+		if HasAura(u, id) then e.ups[#e.ups + 1] = { amount = r[1], kind = r[2], immune = r.immune, id = id } end
+	end
+	-- how many of your teammates are hitting it (you and healers left out: you may be
+	-- targeting someone to crowd-control them)
+	e.teamOn = 0
+	if not ns.testing then
+		for i = 1, 4 do
+			local p = "party" .. i
+			if UnitExists(p) and not UnitIsDeadOrGhost(p) and not HEALER_SPECS[ns.specs[UnitGUID(p) or ""] or ""]
+				and UnitExists(p .. "target") and UnitIsUnit(p .. "target", u) then
+				e.teamOn = e.teamOn + 1
+			end
+		end
 	end
 	-- stun diminishing returns
 	e.stunDR = 0
@@ -149,10 +178,24 @@ local function MySpec()
 	return ns:SpecName(best)
 end
 
+-- a teammate's spell is usable: they're alive and it's off cooldown (you: from the game;
+-- teammates: from what the cooldown tracker saw)
+local function Ready(u, spell)
+	if U.Dead(u) then return false end
+	if u == "player" then
+		if not GetSpellInfo(spell) then return false end -- you don't have it
+		local start, dur = GetSpellCooldown(spell)
+		return not start or start == 0 or dur <= 1.5 or start + dur - GetTime() <= 1.5
+	end
+	local g = U.GUID(u)
+	local c = g and ns.cds[g] and ns.cds[g][spell]
+	return not (c and c.start and c.start + c.dur > GetTime())
+end
+
 local function Team()
 	local t = { melee = 0, physical = 0, casters = 0, removers = {} }
 	for _, u in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
-		if U.Exists(u) then
+		if U.Exists(u) and not U.Dead(u) then
 			local class = U.Class(u)
 			local spec = (u == "player") and MySpec() or ns.specs[U.GUID(u) or ""]
 			if not HEALER_SPECS[spec or ""] then
@@ -165,14 +208,24 @@ local function Team()
 					t.casters = t.casters + 1
 				end
 			end
-			-- abilities that remove Ice Block / Divine Shield
-			if class == "PRIEST" then t.removers[#t.removers + 1] = N(32375) end   -- Mass Dispel
-			if class == "WARRIOR" then t.removers[#t.removers + 1] = N(64382) end  -- Shattering Throw
+			-- abilities that remove Ice Block / Divine Shield, when they can be used now
+			if class == "PRIEST" and Ready(u, N(32375)) then t.removers[#t.removers + 1] = N(32375) end   -- Mass Dispel
+			if class == "WARRIOR" and Ready(u, N(64382)) then t.removers[#t.removers + 1] = N(64382) end  -- Shattering Throw
 		end
 	end
 	t.canRemove = #t.removers > 0
 	t.mostlyPhysical = t.physical > t.casters
+	-- how much of your damage is physical (0..1; unknown = half)
+	local all = t.physical + t.casters
+	t.physShare = all > 0 and (t.physical / all) or 0.5
 	return t
+end
+
+-- how much a spell-only / physical-only defensive matters against your team (0..1)
+local function Factor(kind, team)
+	if not kind then return 1 end
+	local p = team and team.physShare or 0.5
+	return kind == "physical" and p or (1 - p)
 end
 
 ----------------------------------------------------------------------
@@ -195,7 +248,31 @@ local function Score(e, enemies, team)
 	s = s + (1 - e.hp) * 60
 	if e.hp < 0.6 then reasons[#reasons + 1] = floor(e.hp * 100 + 0.5) .. "%" end
 	if e.trinketDown then s = s + 20; reasons[#reasons + 1] = "trinket down" end
-	for _, d in ipairs(e.downs) do s = s + 12; reasons[#reasons + 1] = d .. " down" end
+	for _, d in ipairs(e.downs) do
+		local f = Factor(DEF_KIND[d.id], team)
+		s = s + 12 * f
+		if f >= 0.5 then reasons[#reasons + 1] = d.name .. " down" end
+	end
+	-- their healer's protection on cooldown: nobody can save this one with it
+	local now = GetTime()
+	for _, o in ipairs(enemies) do
+		local cds = o ~= e and o.guid and ns.cds[o.guid]
+		if cds then
+			for _, x in ipairs(EXTERNALS) do
+				local c = cds[N(x[1])]
+				if c and c.start and c.start + c.dur > now then
+					local f = Factor(x[3], team)
+					s = s + x[2] * f
+					if f >= 0.5 then reasons[#reasons + 1] = N(x[1]) .. " down" end
+				end
+			end
+		end
+	end
+	-- your teammates are already on it
+	if (e.teamOn or 0) > 0 then
+		s = s + 8 * e.teamOn
+		reasons[#reasons + 1] = e.teamOn > 1 and ("your team is on it (" .. e.teamOn .. ")") or "your team is on it"
+	end
 	if e.stunDR == 0 then s = s + 6 elseif e.stunDR >= 2 then s = s - 8 end
 	for _, o in ipairs(enemies) do
 		if o ~= e and o.healer and o.ccd then s = s + 15; reasons[#reasons + 1] = "healer CC'd" break end
@@ -218,21 +295,18 @@ local function Score(e, enemies, team)
 			s = s + 8
 			reasons[#reasons + 1] = "cloth vs your melee"
 		end
-		-- physical team: once their paladin's Hand of Protection is gone, anyone is open
-		if team.mostlyPhysical and e.class ~= "PALADIN" then
-			for _, o in ipairs(enemies) do
-				if o.class == "PALADIN" and o.guid then
-					local c = ns.cds[o.guid] and ns.cds[o.guid][N(10278)]
-					if c and c.start and c.start + c.dur > GetTime() then
-						s = s + 8
-						reasons[#reasons + 1] = N(10278) .. " down"
-					end
-					break
-				end
-			end
+	end
+	-- a defensive up right now (the strongest one, by your team's kind of damage); Cloak of
+	-- Shadows against a team doing only spell damage is as good as immune
+	local reduce = 0
+	for _, r in ipairs(e.ups) do
+		local f = Factor(r.kind, team)
+		reduce = math.max(reduce, r.amount * f)
+		if r.immune and f >= 1 and team and (team.physical + team.casters) > 0 and not e.immune then
+			e.immune, e.immuneId = N(r.id), r.id
 		end
 	end
-	if e.reduce > 0 then s = s - e.reduce end
+	s = s - reduce
 	-- immune right now
 	e.hardImmune, e.removableImmune = false, false
 	if e.immune then
@@ -340,10 +414,11 @@ end
 ----------------------------------------------------------------------
 local killUnit, ccUnit
 local SWITCH_MARGIN = 15
+local leftFor -- the kill target we left only because it went immune (back to it when it ends)
 
 -- full = new match / left the arena: forget what was called too
 local function Clear(full)
-	killUnit, ccUnit = nil, nil
+	killUnit, ccUnit, leftFor = nil, nil, nil
 	if full then announced = nil end
 	ns.killName, ns.ccName = nil, nil
 	for row, m in pairs(marks) do m:Hide(); row.killWhy = nil end
@@ -369,8 +444,19 @@ local function Update()
 			pick = current -- stay on them and strip the immunity
 		elseif current.hardImmune then
 			swapReason = current.immune .. " on #" .. current.n
-		elseif best.score < current.score + SWITCH_MARGIN then
-			pick = current -- not clearly better: don't flip-flop
+			leftFor = current.guid
+		elseif best.score < current.score + SWITCH_MARGIN and (best.teamOn or 0) <= (current.teamOn or 0) then
+			pick = current -- not clearly better: don't flip-flop (unless your team already went for it)
+		end
+	end
+	-- the target we left for an immunity (Ice Block, Cyclone...): back to it as soon as it can
+	-- be hit again, unless someone else is clearly better by then
+	if leftFor and not swapReason then
+		for _, e in ipairs(enemies) do
+			if e.guid == leftFor and not e.hardImmune then
+				if pick and pick ~= e and e.score >= pick.score - SWITCH_MARGIN then pick = e end
+				leftFor = nil
+			end
 		end
 	end
 	if pick.hardImmune then pick = nil end -- everyone immune: no call

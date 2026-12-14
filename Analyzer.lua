@@ -1168,20 +1168,23 @@ function A:History()
 	return h
 end
 
--- For the kill target helper: a score bonus and a short reason, once you've faced someone 2+ times
+-- For the kill target helper: a small score bonus (at most +10) and a short reason, once you've
+-- faced someone 2+ times. Only how they play counts: whether they died mostly says who your
+-- team went for, and would make the helper call the same player again and again.
+local HISTORY_MAX = 10
 function ns:EnemyHistory(name)
 	if not name or ns.db.analyzerOn == false then return nil end
 	local p = A:History()[name]
 	if not p or p.games < 2 then return nil end
 	local r = function(x) return x / p.w end
-	local bonus = 14 * r(p.diedFirst) + 6 * r(p.died) + 6 * r(p.trinketEarly) + 6 * r(p.unusedDef) + 4 * r(p.defEarly)
+	local bonus = math.min(HISTORY_MAX, 6 * r(p.trinketEarly) + 6 * r(p.unusedDef) + 4 * r(p.defEarly))
 	local reason
-	if (p.diedFirstN or 0) >= 1 then
-		reason = format("died first %d/%d", p.diedFirstN, p.games)
-	elseif r(p.trinketEarly) >= 0.5 then
+	if r(p.trinketEarly) >= 0.5 then
 		reason = "trinkets early"
 	elseif r(p.unusedDef) >= 0.5 then
 		reason = "dies with defensives up"
+	elseif r(p.defEarly) >= 0.5 then
+		reason = "uses defensives early"
 	end
 	return { games = p.games, bonus = bonus, reason = reason, diedFirst = p.diedFirstN or 0, wins = p.wins }
 end
