@@ -470,8 +470,8 @@ end)
 ----------------------------------------------------------------------
 -- The editor window
 ----------------------------------------------------------------------
-local PAD, LISTW, ROWH, ROWS = 18, 240, 40, 9
-local W, H = 800, 560
+local PAD, LISTW, ROWH, ROWS = 18, 300, 40, 13
+local W, H = 1040, 720
 local win, selected, pickers, capture
 local Refresh
 
@@ -604,26 +604,76 @@ carry.icon = carry:CreateTexture(nil, "ARTWORK")
 carry.icon:SetAllPoints(carry)
 carry.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 carry.icon:SetAlpha(0.85)
+-- dragging inside the macro list reorders it: the gap under the mouse (1 = before the first)
+local function ListGapAtCursor()
+	if not (win and win:IsShown() and win.listBox) then return end
+	local box = win.listBox
+	local x, y = GetCursorPosition()
+	local sc = box:GetEffectiveScale()
+	local l, r, t, btm = box:GetLeft(), box:GetRight(), box:GetTop(), box:GetBottom()
+	if not (l and x >= l * sc and x <= r * sc and y >= btm * sc - ROWH * sc and y <= t * sc + ROWH * sc / 2) then return end
+	local rows = math.max(0, math.min(ROWS, #List() - win.offset))
+	local fromTop = (t * sc - y) / sc
+	local gap = math.floor(fromTop / ROWH + 0.5)
+	gap = math.max(0, math.min(rows, gap))
+	return gap + 1 + win.offset, gap
+end
+
+local function MoveInList(m, gap)
+	local list = List()
+	local from
+	for i, x in ipairs(list) do if x == m then from = i end end
+	if not from then return end
+	local to = gap
+	if from < to then to = to - 1 end
+	if to == from then return end
+	table.remove(list, from)
+	table.insert(list, to, m)
+	selected = to
+	Apply()
+	Refresh()
+	Status("Moved.")
+end
+
 carry:SetScript("OnUpdate", function(self)
 	local x, y = GetCursorPosition()
 	local sc = UIParent:GetEffectiveScale()
 	self:ClearAllPoints()
 	self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
+	-- over the list (and dragged from it): a line shows where the macro will go
+	if win and win.dropLine then
+		local _, gap = nil, nil
+		if self.fromList then _, gap = ListGapAtCursor() end
+		if gap then
+			win.dropLine:ClearAllPoints()
+			win.dropLine:SetPoint("TOPLEFT", win.listBox, "TOPLEFT", 0, -(gap * ROWH) + 3)
+			win.dropLine:Show()
+		else
+			win.dropLine:Hide()
+		end
+	end
 end)
 local carrying, carryFromBar -- the macro, and the place it was dragged from (if from a bar)
+
 StartCarry = function(m, fromBar)
 	if not m then return end
 	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
 	carrying, carryFromBar = m, fromBar
 	carry.icon:SetTexture(MacroIcon(m))
+	carry.fromList = not fromBar
 	carry:Show()
-	Status("Let go over any action bar button." .. (fromBar and " Anywhere else takes it off the bar." or ""))
+	Status("Let go over any action bar button." ..
+		(fromBar and " Anywhere else takes it off that button." or " Or on the list to move it there."))
 end
 EndCarry = function()
 	local m, fromBar = carrying, carryFromBar
 	carrying, carryFromBar = nil, nil
+	local fromList = carry.fromList
 	carry:Hide()
+	if win and win.dropLine then win.dropLine:Hide() end
 	if not m then return end
+	local gap = fromList and ListGapAtCursor()
+	if gap then return MoveInList(m, gap) end -- reordering works in combat too (it's only the list)
 	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
 	local slot, paged = SlotAtCursor()
 	if slot then
@@ -852,6 +902,14 @@ local function BuildWindow()
 	local listBox = CreateFrame("Frame", nil, win)
 	listBox:SetPoint("TOPLEFT", PAD, -listTop)
 	listBox:SetSize(LISTW, ROWS * ROWH)
+	win.listBox = listBox
+	local lineFrame = CreateFrame("Frame", nil, listBox) -- above the rows
+	lineFrame:SetAllPoints(listBox)
+	lineFrame:SetFrameLevel(listBox:GetFrameLevel() + 10)
+	win.dropLine = lineFrame:CreateTexture(nil, "OVERLAY")
+	win.dropLine:SetSize(LISTW, 3)
+	win.dropLine:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 1)
+	win.dropLine:Hide()
 	listBox:EnableMouseWheel(true)
 	listBox:SetScript("OnMouseWheel", function(_, delta)
 		local maxOff = math.max(0, #List() - ROWS)
@@ -892,6 +950,14 @@ local function BuildWindow()
 	new:SetPoint("TOPLEFT", listBox, "BOTTOMLEFT", 0, -6)
 	win.delete = Button(win, "DELETE", (LISTW - 8) / 2, DeleteMacro)
 	win.delete:SetPoint("LEFT", new, "RIGHT", 8, 0)
+	local export = Button(win, "EXPORT ALL", (LISTW - 8) / 2, function() ns.OpenMacroIO("export") end)
+	export:SetPoint("TOPLEFT", new, "BOTTOMLEFT", 0, -8)
+	local import = Button(win, "IMPORT", (LISTW - 8) / 2, function() ns.OpenMacroIO("import") end)
+	import:SetPoint("LEFT", export, "RIGHT", 8, 0)
+	local hint = Text(win, 11, false, colors.muted)
+	hint:SetPoint("TOPLEFT", export, "BOTTOMLEFT", 0, -8)
+	hint:SetWidth(LISTW)
+	hint:SetText("Drag a macro up or down the list to reorder, or onto a bar button to place it.")
 
 	-- editor
 	local x = PAD + LISTW + PAD
@@ -947,7 +1013,7 @@ local function BuildWindow()
 	bodyLabel:SetText("MACRO")
 	local scrollBg = CreateFrame("Frame", nil, win)
 	scrollBg:SetPoint("TOPLEFT", bodyLabel, "BOTTOMLEFT", 0, -4)
-	scrollBg:SetSize(ew, 250)
+	scrollBg:SetSize(ew, 400)
 	ns:Skin(scrollBg)
 	local scroll = CreateFrame("ScrollFrame", "AllForOneMacrosScroll", scrollBg, "UIPanelScrollFrameTemplate")
 	scroll:SetPoint("TOPLEFT", 6, -6)
@@ -956,7 +1022,8 @@ local function BuildWindow()
 	win.body:SetMultiLine(true)
 	win.body:SetAutoFocus(false)
 	win.body:SetWidth(ew - 40)
-	win.body:SetHeight(238)
+	win.body:SetHeight(388)
+	win.body:SetMaxLetters(0)
 	ns:Font(win.body, 13, false)
 	scroll:SetScrollChild(win.body)
 	win.body:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -1026,6 +1093,7 @@ local function BuildWindow()
 
 	win.editor = { win.icon, nameLabel, win.name, bodyLabel, scrollBg, win.counter, whereLabel, win.where,
 		win.place, win.unplace, win.bind, win.unbind }
+	win:Hide() -- new frames start shown: hidden here, so the first open really opens it
 end
 
 Refresh = function()
@@ -1179,6 +1247,144 @@ end
 ns.RefreshIconPicker = function()
 	if iconPanel and iconPanel:IsShown() then
 		if Current() then ShowIconPage() else iconPanel:Hide() end
+	end
+end
+
+----------------------------------------------------------------------
+-- Export / import: plain text you can copy anywhere (another character, a friend, a file).
+-- Importing adds the macros to yours; nothing you have is changed or removed.
+--   ### MACRO <name>
+--   ### ICON <icon>        (only when an icon was picked)
+--   <the macro, line by line>
+--   ### END
+----------------------------------------------------------------------
+local function ExportText()
+	local out = { "-- AllForOne extra macros: AllForOne -> Extra macros -> IMPORT, paste, IMPORT" }
+	for _, m in ipairs(List()) do
+		out[#out + 1] = "### MACRO " .. (m.name or "")
+		if m.icon then out[#out + 1] = "### ICON " .. m.icon end
+		for line in ((m.body or "") .. "\n"):gmatch("(.-)\r?\n") do out[#out + 1] = line end
+		out[#out + 1] = "### END"
+	end
+	return table.concat(out, "\n")
+end
+
+local function ImportText(text)
+	local found, cur = {}, nil
+	for line in ((text or "") .. "\n"):gmatch("(.-)\r?\n") do
+		local name = line:match("^###%s*MACRO%s?(.*)$")
+		if name then
+			cur = { name = strtrim(name), lines = {} }
+		elseif cur and line:match("^###%s*END") then
+			while #cur.lines > 0 and strtrim(cur.lines[#cur.lines]) == "" do table.remove(cur.lines) end
+			found[#found + 1] = { name = cur.name, icon = cur.icon, body = table.concat(cur.lines, "\n") }
+			cur = nil
+		elseif cur and line:match("^###%s*ICON%s") then
+			local icon = strtrim(line:match("^###%s*ICON%s+(.*)$") or "")
+			cur.icon = icon ~= "" and icon or nil
+		elseif cur then
+			cur.lines[#cur.lines + 1] = line
+		end
+	end
+	-- add them; a name you already have gets " (2)", " (3)"...
+	local list = List()
+	local names = {}
+	for _, m in ipairs(list) do names[m.name or ""] = true end
+	for _, m in ipairs(found) do
+		local base, n = m.name ~= "" and m.name or "Imported", 1
+		local name = base
+		while names[name] do
+			n = n + 1
+			name = base .. " (" .. n .. ")"
+		end
+		names[name] = true
+		list[#list + 1] = { name = name:sub(1, 24), icon = m.icon, body = m.body, places = {} }
+	end
+	return #found
+end
+ns.ExportMacroText, ns.ImportMacroText = ExportText, ImportText
+
+local ioPanel
+function ns.OpenMacroIO(mode)
+	if not win then return end
+	if not ioPanel then
+		ioPanel = CreateFrame("Frame", nil, win)
+		local x = PAD + LISTW + PAD
+		ioPanel:SetPoint("TOPLEFT", win, "TOPLEFT", x - 8, -62)
+		ioPanel:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -PAD + 8, PAD + 24)
+		ioPanel:SetFrameLevel(win:GetFrameLevel() + 15)
+		ioPanel:EnableMouse(true)
+		ns:Skin(ioPanel)
+		ioPanel.fill:SetTexture(0.04, 0.045, 0.05, 1)
+		ioPanel.title = Text(ioPanel, 14, true)
+		ioPanel.title:SetPoint("TOPLEFT", 10, -10)
+		ioPanel.note = Text(ioPanel, 12, false, colors.muted)
+		ioPanel.note:SetPoint("TOPLEFT", ioPanel.title, "BOTTOMLEFT", 0, -4)
+		ioPanel.note:SetPoint("RIGHT", -10, 0)
+		local box = CreateFrame("Frame", nil, ioPanel)
+		box:SetPoint("TOPLEFT", 10, -54)
+		box:SetPoint("BOTTOMRIGHT", -10, 44)
+		ns:Skin(box)
+		local scroll = CreateFrame("ScrollFrame", "AllForOneMacrosIOScroll", box, "UIPanelScrollFrameTemplate")
+		scroll:SetPoint("TOPLEFT", 6, -6)
+		scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+		ioPanel.edit = CreateFrame("EditBox", nil, scroll)
+		ioPanel.edit:SetMultiLine(true)
+		ioPanel.edit:SetAutoFocus(false)
+		ioPanel.edit:SetMaxLetters(0)
+		ioPanel.edit:SetWidth(W - x - PAD - 60)
+		ioPanel.edit:SetHeight(400)
+		ns:Font(ioPanel.edit, 12, false)
+		scroll:SetScrollChild(ioPanel.edit)
+		ioPanel.edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+		ioPanel.edit:SetScript("OnCursorChanged", function(self, ...)
+			if ScrollingEdit_OnCursorChanged then ScrollingEdit_OnCursorChanged(self, ...) end
+		end)
+		ioPanel.edit:SetScript("OnUpdate", function(self, e)
+			if ScrollingEdit_OnUpdate then ScrollingEdit_OnUpdate(self, e, scroll) end
+		end)
+		ioPanel.edit:SetScript("OnTextChanged", function(self)
+			if ScrollingEdit_OnTextChanged then ScrollingEdit_OnTextChanged(self, scroll) end
+		end)
+		box:EnableMouse(true)
+		box:SetScript("OnMouseDown", function() ioPanel.edit:SetFocus() end)
+		ioPanel.close = Button(ioPanel, "CLOSE", 120, function() ioPanel:Hide() end)
+		ioPanel.close:SetPoint("BOTTOMRIGHT", -10, 10)
+		ioPanel.go = Button(ioPanel, "IMPORT", 160, function()
+			local n = ImportText(ioPanel.edit:GetText())
+			if n == 0 then
+				Status("Nothing to import: paste text that starts with ### MACRO lines.", true)
+				return
+			end
+			ioPanel:Hide()
+			Apply()
+			selected = #List()
+			win.offset = math.max(0, #List() - ROWS)
+			Refresh()
+			Status(format("Imported %d macro%s (added to yours; put them on bars as you like).", n, n == 1 and "" or "s"))
+		end)
+		ioPanel.go:SetPoint("RIGHT", ioPanel.close, "LEFT", -8, 0)
+		ioPanel.selectAll = Button(ioPanel, "SELECT ALL", 160, function() ioPanel.edit:SetFocus(); ioPanel.edit:HighlightText() end)
+		ioPanel.selectAll:SetPoint("RIGHT", ioPanel.close, "LEFT", -8, 0)
+	end
+	StopPicking()
+	StopCapture()
+	ioPanel:Show()
+	if mode == "export" then
+		ioPanel.title:SetText("EXPORT ALL MACROS")
+		ioPanel.note:SetText(format("%d macros. Ctrl+C copies the selected text; paste it into IMPORT on another character, or keep it in a file.", #List()))
+		ioPanel.edit:SetText(ExportText())
+		ioPanel.go:Hide()
+		ioPanel.selectAll:Show()
+		ioPanel.edit:SetFocus()
+		ioPanel.edit:HighlightText()
+	else
+		ioPanel.title:SetText("IMPORT MACROS")
+		ioPanel.note:SetText("Paste exported macros here (Ctrl+V), then IMPORT. They're added to yours: nothing you have is changed or removed.")
+		ioPanel.edit:SetText("")
+		ioPanel.go:Show()
+		ioPanel.selectAll:Hide()
+		ioPanel.edit:SetFocus()
 	end
 end
 
