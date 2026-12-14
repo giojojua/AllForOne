@@ -146,7 +146,7 @@ local function MySpec()
 		local name, _, p = GetTalentTabInfo(i)
 		if name and p and (not pts or p > pts) then best, pts = name, p end
 	end
-	return best
+	return ns:SpecName(best)
 end
 
 local function Team()
