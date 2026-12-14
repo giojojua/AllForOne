@@ -617,6 +617,11 @@ local function StartCapture()
 end
 
 local function Select(i)
+	-- leave the boxes first: a box that still had the cursor kept the previous macro's text,
+	-- and the next key typed saved that text into the newly selected macro
+	if applyAt then applyAt = nil; Apply() end
+	win.name:ClearFocus()
+	win.body:ClearFocus()
 	selected = i
 	StopPicking()
 	StopCapture()
@@ -740,7 +745,7 @@ local function BuildWindow()
 	win.name:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	win.name:SetScript("OnTextChanged", function(self)
 		local m = Current()
-		if not m or self:GetText() == (m.name or "") then return end -- our own SetText
+		if not m or win.showing ~= m or self:GetText() == (m.name or "") then return end -- our own SetText
 		m.name = self:GetText()
 		Changed()
 		for _, row in ipairs(win.rows) do
@@ -775,7 +780,7 @@ local function BuildWindow()
 	win.body:SetScript("OnTextChanged", function(self)
 		if ScrollingEdit_OnTextChanged then ScrollingEdit_OnTextChanged(self, scroll) end
 		local m = Current()
-		if not m or self:GetText() == (m.body or "") then return end -- our own SetText
+		if not m or win.showing ~= m or self:GetText() == (m.body or "") then return end -- our own SetText
 		m.body = self:GetText()
 		UpdateCounter()
 		Changed()
@@ -859,9 +864,12 @@ Refresh = function()
 	end
 	win.delete.armed = nil
 	win.delete.text:SetText("DELETE")
-	if not m then return end
-	if not win.name:HasFocus() then win.name:SetText(m.name or "") end
-	if not win.body:HasFocus() then win.body:SetText(m.body or "") end
+	if not m then win.showing = nil return end
+	-- the boxes show this macro (always after switching macros; while typing, they're left alone)
+	local switched = win.showing ~= m
+	win.showing = m
+	if switched or not win.name:HasFocus() then win.name:SetText(m.name or "") end
+	if switched or not win.body:HasFocus() then win.body:SetText(m.body or "") end
 	UpdateCounter()
 	local where = {}
 	where[#where + 1] = m.slot and ("On " .. (SlotLabel(m) or m.slot)) or "Not on a bar"
