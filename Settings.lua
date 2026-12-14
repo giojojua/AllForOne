@@ -241,6 +241,11 @@ local function Build()
 		if ns.ToggleBuffWindow then ns:ToggleBuffWindow() end
 	end)
 	buffs:SetPoint("LEFT", 0, 0)
+	local macros = Button(row3, "EXTRA MACROS", bw, function()
+		win:Hide()
+		if ns.ToggleExtraMacros then ns:ToggleExtraMacros() else ns:Print("extra macros need a full game restart after updating the addon") end
+	end)
+	macros:SetPoint("LEFT", buffs, "RIGHT", 8, 0)
 	Add(row3, 26)
 
 	----------------------------------------------------------------

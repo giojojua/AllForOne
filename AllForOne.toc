@@ -24,6 +24,7 @@ AnalyzerUI.lua
 Nameplates.lua
 ActionBars.lua
 HUD.lua
+Macros.lua
 Battleground.lua
 Profiles.lua
 Settings.lua
