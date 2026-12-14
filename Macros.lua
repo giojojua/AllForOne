@@ -1,0 +1,899 @@
+-- AllForOne: extra macros
+-- The game gives each character 18 macro slots plus 36 shared ones, and no addon can add more
+-- of those. These macros live in AllForOne instead, so there's no limit on how many you make
+-- (and no 255-character limit on a whole macro; each line still has the game's 255).
+-- Each one can go:
+--   * on any action bar button (bars 1-5): AllForOne puts its own button on top of that slot,
+--     with the spell's icon, cooldown and range color, and the slot's keybind runs the macro.
+--     Bar 1 works like normal macros: placed while in Cat Form / a stance, it belongs to that
+--     form's page; placed in caster form, to the normal page (and bar page 1-6 you're on).
+--   * on a key of its own.
+-- Kept per character. Changes apply right away, or right after combat.
+local _, ns = ...
+local colors = ns.colors
+
+local MAX_LINE = 255
+local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+local SLOT_BARS = { -- what AllForOne calls bars 1-5, and the game's keybind for each button
+	{ prefix = "ActionButton", command = "ACTIONBUTTON", label = "Bar 1", paged = true },
+	{ prefix = "MultiBarBottomLeftButton", command = "MULTIACTIONBAR1BUTTON", label = "Bar 2" },
+	{ prefix = "MultiBarBottomRightButton", command = "MULTIACTIONBAR2BUTTON", label = "Bar 3" },
+	{ prefix = "MultiBarRightButton", command = "MULTIACTIONBAR3BUTTON", label = "Right bar 1" },
+	{ prefix = "MultiBarLeftButton", command = "MULTIACTIONBAR4BUTTON", label = "Right bar 2" },
+}
+local TINT = {
+	range = { 0.95, 0.25, 0.25 },
+	power = { 0.30, 0.45, 1.00 },
+	unusable = { 0.35, 0.35, 0.35 },
+	normal = { 1, 1, 1 },
+}
+
+----------------------------------------------------------------------
+-- Saved macros: AllForOneDB.extraMacros["Name-Realm"] = { { name, body, slot, key }, ... }
+----------------------------------------------------------------------
+local function List()
+	ns.db.extraMacros = ns.db.extraMacros or {}
+	local k = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+	ns.db.extraMacros[k] = ns.db.extraMacros[k] or {}
+	return ns.db.extraMacros[k]
+end
+
+local function SlotInfo(slot)
+	if not slot then return end
+	for _, bar in ipairs(SLOT_BARS) do
+		local n = slot:match("^" .. bar.prefix .. "(%d+)$")
+		if n then return bar, tonumber(n) end
+	end
+end
+
+-- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)"
+local function SlotLabel(m)
+	local bar, n = SlotInfo(m and m.slot)
+	if not bar then return end
+	local text = bar.label .. ", button " .. n
+	if bar.paged then
+		if m.bonus then
+			text = text .. " (" .. (m.pageName or ("form page " .. m.bonus)) .. ")"
+		elseif (m.page or 1) ~= 1 then
+			text = text .. " (page " .. m.page .. ")"
+		end
+	end
+	return text
+end
+
+-- same button of the same page?
+local function SamePlace(a, b)
+	return a.slot ~= nil and a.slot == b.slot and a.bonus == b.bonus and (a.page or 1) == (b.page or 1)
+end
+
+-- bar 1: when this macro's page is the one showing
+local ANY_FORM = "[bonusbar:1][bonusbar:2][bonusbar:3][bonusbar:4][bonusbar:5]"
+local function PageCondition(m, yes, no)
+	if m.bonus then return format("[bonusbar:%d] %s; %s", m.bonus, yes, no) end
+	return format("%s %s; [actionbar:%d] %s; %s", ANY_FORM, no, m.page or 1, yes, no)
+end
+
+local function ShortKey(text)
+	if not text or text == "" then return "" end
+	text = text:gsub("BUTTON", "M"):gsub("MOUSEWHEELUP", "WU"):gsub("MOUSEWHEELDOWN", "WD")
+		:gsub("NUMPAD", "N"):gsub("SPACE", "Spc")
+		:gsub("SHIFT%-", "S"):gsub("CTRL%-", "C"):gsub("ALT%-", "A")
+	return text
+end
+
+----------------------------------------------------------------------
+-- What the macro would do right now: the spell / item of its #showtooltip line or its first
+-- /cast, /use or /castsequence line, with the conditions ([mod], [target=focus]...) evaluated
+----------------------------------------------------------------------
+local function Resolve(body)
+	if not body or not SecureCmdOptionParse then return end
+	for line in body:gmatch("[^\r\n]+") do
+		local cmd, args = line:match("^%s*([#/]%a+)%s*(.-)%s*$")
+		cmd = cmd and cmd:lower()
+		if (cmd == "#showtooltip" or cmd == "#show") and args ~= "" then
+			local v, unit = SecureCmdOptionParse(args)
+			if v and v ~= "" then return v, unit end
+		elseif cmd == "/cast" or cmd == "/use" or cmd == "/castrandom" or cmd == "/userandom" then
+			local v, unit = SecureCmdOptionParse(args)
+			if v and v ~= "" then
+				if cmd:find("random") then v = strtrim((strsplit(",", v))) end
+				return v, unit
+			end
+		elseif cmd == "/castsequence" and QueryCastSequence then
+			local v, unit = SecureCmdOptionParse(args)
+			if v and v ~= "" then
+				local _, item, spell = QueryCastSequence(v)
+				if spell or item then return spell or item, unit end
+			end
+		end
+	end
+end
+
+-- kind ("spell" / "item" / "slot"), name, icon, cooldown start, duration, count
+local function Info(v)
+	local invSlot = tonumber(v)
+	if invSlot then
+		local start, dur = GetInventoryItemCooldown("player", invSlot)
+		return "slot", invSlot, GetInventoryItemTexture("player", invSlot), start, dur
+	end
+	local plain = v:gsub("%s*%(.-%)%s*$", "") -- "Polymorph(Rank 1)" -> "Polymorph"
+	local icon = GetSpellTexture(v) or GetSpellTexture(plain)
+	if icon then
+		local start, dur = GetSpellCooldown(v)
+		if not start then start, dur = GetSpellCooldown(plain) end
+		return "spell", plain, icon, start, dur
+	end
+	local name, link, _, _, _, _, _, _, _, tex = GetItemInfo(v)
+	if tex then
+		local id = link and tonumber(link:match("item:(%d+)"))
+		local start, dur
+		if id then start, dur = GetItemCooldown(id) end
+		return "item", name, tex, start, dur, GetItemCount(name)
+	end
+end
+
+----------------------------------------------------------------------
+-- One secure button per macro: hidden when the macro is only on a key, drawn on top of the
+-- bar slot when it's on a bar
+----------------------------------------------------------------------
+local buttons = {}
+
+local function ShowTooltip(self)
+	local m = self.macro
+	if not m then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	local v = Resolve(m.body)
+	local kind, name = nil, nil
+	if v then kind, name = Info(v) end
+	if kind == "slot" then
+		GameTooltip:SetInventoryItem("player", name)
+	else
+		local link = (kind == "spell" and GetSpellLink(name)) or (kind == "item" and select(2, GetItemInfo(name)))
+		if link then GameTooltip:SetHyperlink(link) else GameTooltip:AddLine(m.name ~= "" and m.name or "Extra macro", 1, 1, 1) end
+	end
+	GameTooltip:AddLine("AllForOne extra macro" .. ((m.name and m.name ~= "") and (": " .. m.name) or ""), 0.6, 0.6, 0.6)
+	GameTooltip:Show()
+end
+
+local function GetButton(i)
+	if buttons[i] then return buttons[i] end
+	local b = CreateFrame("Button", "AFOExtraMacro" .. i, UIParent, "SecureActionButtonTemplate")
+	b:SetSize(36, 36)
+	b:RegisterForClicks("AnyUp")
+	b:SetAttribute("type", "macro")
+	b:Hide()
+	local edge = b:CreateTexture(nil, "BACKGROUND")
+	edge:SetTexture(0, 0, 0, 1)
+	edge:SetPoint("TOPLEFT", -1, 1)
+	edge:SetPoint("BOTTOMRIGHT", 1, -1)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetAllPoints(b)
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+	b.cd:SetAllPoints(b)
+	local hl = b:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetTexture(1, 1, 1, 0.15)
+	hl:SetAllPoints(b)
+	local pushed = b:CreateTexture(nil, "OVERLAY")
+	pushed:SetTexture(1, 1, 1, 0.25)
+	pushed:SetAllPoints(b)
+	b:SetPushedTexture(pushed)
+	local top = CreateFrame("Frame", nil, b) -- text above the cooldown swirl
+	top:SetAllPoints(b)
+	top:SetFrameLevel(b.cd:GetFrameLevel() + 2)
+	b.hotkey = ns:CreateText(top, 13, true, "RIGHT")
+	b.hotkey:SetPoint("TOPRIGHT", -1, -2)
+	b.label = ns:CreateText(top, 10, true, "CENTER")
+	b.label:SetPoint("BOTTOMLEFT", 2, 2)
+	b.label:SetPoint("BOTTOMRIGHT", -2, 2)
+	b.count = ns:CreateText(top, 12, true, "RIGHT")
+	b.count:SetPoint("BOTTOMRIGHT", -1, 2)
+	b:SetScript("OnEnter", ShowTooltip)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	buttons[i] = b
+	return b
+end
+
+-- the slot's own keybinds (read while our overrides are off, then remembered for the label)
+local slotKeys = {}
+local function SlotKeys(slot)
+	local bar, n = SlotInfo(slot)
+	if not bar then return {} end
+	local keys = { GetBindingKey(bar.command .. n) }
+	slotKeys[slot] = keys
+	return keys
+end
+
+local function UpdateLook(b)
+	local m = b.macro
+	if not m then return end
+	local v, unit = Resolve(m.body)
+	local kind, name, icon, start, dur, count
+	if v then kind, name, icon, start, dur, count = Info(v) end
+	b.icon:SetTexture(icon or QUESTION)
+	start, dur = start or 0, dur or 0
+	if b.cdStart ~= start or b.cdDur ~= dur then
+		b.cdStart, b.cdDur = start, dur
+		CooldownFrame_SetTimer(b.cd, start, dur, (start > 0 and dur > 0) and 1 or 0)
+	end
+	local state = "normal"
+	if ns.db.usableColors ~= false then
+		local target = unit or "target"
+		if kind == "spell" then
+			local usable, noPower = IsUsableSpell(name)
+			if IsSpellInRange(name, target) == 0 then state = "range"
+			elseif noPower then state = "power"
+			elseif not usable then state = "unusable" end
+		elseif kind == "item" and IsItemInRange and IsItemInRange(name, target) == 0 then
+			state = "range"
+		end
+	end
+	local c = TINT[state]
+	b.icon:SetVertexColor(c[1], c[2], c[3])
+	local key = (m.key and m.key ~= "" and m.key) or (m.slot and slotKeys[m.slot] and slotKeys[m.slot][1])
+	b.hotkey:SetText(ShortKey(key))
+	if state == "range" then b.hotkey:SetTextColor(1, 0.3, 0.3) else b.hotkey:SetTextColor(1, 1, 1) end
+	b.label:SetText(m.name or "")
+	b.label:SetAlpha(ns.db.macroNames == false and 0 or 1)
+	b.count:SetText((count and count > 1) and count or "")
+end
+
+-- keep icons, cooldowns and range colors fresh
+local ticker, tickAcc = CreateFrame("Frame"), 0
+ticker:SetScript("OnUpdate", function(_, e)
+	tickAcc = tickAcc + e
+	if tickAcc < 0.15 then return end
+	tickAcc = 0
+	for _, b in ipairs(buttons) do
+		if b.macro and b:IsVisible() then
+			local ok, err = pcall(UpdateLook, b)
+			if not ok then ns:Report(err) end
+		end
+	end
+end)
+
+----------------------------------------------------------------------
+-- Keys: a macro's own key, plus the keybind of the bar slot it sits on (override bindings:
+-- your saved keybinds are left alone, AllForOne just takes those keys while it runs)
+----------------------------------------------------------------------
+local bindOwner = CreateFrame("Frame")
+local bindGuard = 0
+
+local function ApplyBindings()
+	bindGuard = GetTime()
+	ClearOverrideBindings(bindOwner)
+	for i, m in ipairs(List()) do
+		local name = "AFOExtraMacro" .. i
+		local bar = SlotInfo(m.slot)
+		if bar and not bar.paged then
+			for _, key in ipairs(SlotKeys(m.slot)) do
+				SetOverrideBindingClick(bindOwner, true, key, name, "LeftButton")
+			end
+		end
+		if m.key and m.key ~= "" then SetOverrideBindingClick(bindOwner, true, m.key, name, "LeftButton") end
+	end
+end
+
+-- Bar 1: the slot's keybind must reach the macro only while its page shows (in Cat Form the
+-- same key belongs to the cat page). A secure handler switches the binding on and off with
+-- the page, also in combat.
+local function Binder(b)
+	if b.binder then return b.binder end
+	local f = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
+	f:SetAttribute("button", b:GetName())
+	f:SetAttribute("_onstate-page", [[
+		self:ClearBindings()
+		if newstate == "on" then
+			local i = 1
+			local key = self:GetAttribute("key" .. i)
+			while key do
+				self:SetBindingClick(true, key, self:GetAttribute("button"))
+				i = i + 1
+				key = self:GetAttribute("key" .. i)
+			end
+		end
+	]])
+	b.binder = f
+	return f
+end
+
+local function StopPaging(b)
+	if not b.paged then return end
+	b.paged = nil
+	UnregisterStateDriver(b, "visibility")
+	if b.binder then
+		UnregisterStateDriver(b.binder, "page")
+		ClearOverrideBindings(b.binder)
+	end
+end
+
+local function PlacePaged(b, m, n)
+	local normal = _G["ActionButton" .. n]
+	local anchor = (m.bonus and _G["BonusActionButton" .. n]) or normal
+	b:SetParent(normal:GetParent())
+	b:SetAllPoints(anchor)
+	b:SetFrameStrata(anchor:GetFrameStrata())
+	b:SetFrameLevel(math.max(anchor:GetFrameLevel(), normal:GetFrameLevel()) + 6)
+	b.paged = true
+	RegisterStateDriver(b, "visibility", PageCondition(m, "show", "hide"))
+	local binder = Binder(b)
+	UnregisterStateDriver(binder, "page")
+	ClearOverrideBindings(binder)
+	local keys = SlotKeys(m.slot)
+	for i = 1, 8 do binder:SetAttribute("key" .. i, keys[i]) end
+	binder:SetAttribute("state-page", "init") -- so the driver below always applies its state
+	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off"))
+end
+
+local function Place(b, m)
+	local bar, n = SlotInfo(m and m.slot)
+	local slot = m and m.slot and _G[m.slot]
+	b:ClearAllPoints()
+	if bar and bar.paged and slot then
+		PlacePaged(b, m, n)
+		return
+	end
+	StopPaging(b)
+	if slot then
+		b:SetParent(slot:GetParent())
+		b:SetAllPoints(slot)
+		b:SetFrameStrata(slot:GetFrameStrata())
+		b:SetFrameLevel(slot:GetFrameLevel() + 6)
+		b:Show()
+	else
+		b:SetParent(UIParent)
+		b:SetPoint("CENTER")
+		b:Hide()
+	end
+end
+
+local function ApplyAll()
+	local list = List()
+	for i, m in ipairs(list) do
+		local b = GetButton(i)
+		b.macro = m
+		b:SetAttribute("macrotext", m.body or "")
+		Place(b, m)
+		b.cdStart = nil
+	end
+	for i = #list + 1, #buttons do
+		local b = buttons[i]
+		b.macro = nil
+		b:SetAttribute("macrotext", "")
+		Place(b, nil)
+	end
+	ApplyBindings()
+end
+
+-- every change goes through here: now, or right after combat
+local function Apply()
+	ns:SafeCall(ApplyAll)
+end
+ns.ApplyExtraMacros = Apply
+
+ns:Listen("LOGIN", Apply)
+-- you changed your keybinds: bar slots follow (but not for our own binding changes)
+local lastKeys
+local function KeySignature()
+	local t = {}
+	for _, bar in ipairs(SLOT_BARS) do
+		for n = 1, 12 do
+			local a, b2 = GetBindingKey(bar.command .. n)
+			t[#t + 1] = (a or "") .. "," .. (b2 or "")
+		end
+	end
+	return table.concat(t, ";")
+end
+ns:On("UPDATE_BINDINGS", function()
+	if not ns.db or GetTime() - bindGuard < 1 then return end
+	local sig = KeySignature()
+	if sig == lastKeys then return end
+	lastKeys = sig
+	ns:SafeCall(ApplyAll)
+end)
+
+----------------------------------------------------------------------
+-- The editor window
+----------------------------------------------------------------------
+local PAD, LISTW, ROWH, ROWS = 18, 240, 28, 13
+local W, H = 800, 560
+local win, selected, pickers, capture
+local Refresh
+
+local function Text(parent, size, bold, color)
+	local fs = ns:CreateText(parent, size, bold, "LEFT")
+	if color then fs:SetTextColor(color[1], color[2], color[3]) end
+	return fs
+end
+
+local function Button(parent, label, w, onClick)
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(w, 26)
+	ns:Skin(b)
+	b.text = ns:CreateText(b, 13, true, "CENTER")
+	b.text:SetPoint("CENTER")
+	b.text:SetText(label)
+	b:SetScript("OnClick", onClick)
+	b:SetScript("OnEnter", function() b.text:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3]) end)
+	b:SetScript("OnLeave", function() b.text:SetTextColor(1, 1, 1) end)
+	return b
+end
+
+local function Status(text, warn)
+	if not win then return end
+	win.status:SetText(text or "")
+	if warn then win.status:SetTextColor(1, 0.45, 0.35) else win.status:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3]) end
+end
+
+local function Current()
+	local list = List()
+	return selected and list[selected]
+end
+
+local function Saved()
+	if InCombatLockdown() then
+		Status("Saved. In combat: the change takes effect right after combat.")
+	else
+		Status("Saved.")
+	end
+end
+
+-- typing: save to the list at once, apply to the button a moment after the last key
+local applyAt
+local function Changed()
+	applyAt = GetTime() + 0.6
+end
+
+local function LongestLine(body)
+	local longest = 0
+	for line in (body or ""):gmatch("[^\r\n]+") do
+		if #line > longest then longest = #line end
+	end
+	return longest
+end
+
+local function UpdateCounter()
+	local m = Current()
+	local body = m and m.body or ""
+	local longest = LongestLine(body)
+	local text = format("%d characters (no limit)  ·  longest line %d / %d", #body, longest, MAX_LINE)
+	win.counter:SetText(text)
+	if longest > MAX_LINE then win.counter:SetTextColor(1, 0.45, 0.35) else win.counter:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3]) end
+end
+
+local function StopPicking()
+	if pickers then for _, p in ipairs(pickers) do p:Hide() end end
+end
+
+local function StopCapture()
+	if capture then capture:Hide() end
+end
+
+-- click a button on any bar to put the macro there
+local function StartPicking()
+	local m = Current()
+	if not m then return end
+	StopCapture()
+	if not pickers then
+		pickers = {}
+		for _, bar in ipairs(SLOT_BARS) do
+			for n = 1, 12 do
+				local slot = _G[bar.prefix .. n]
+				if slot then
+					local p = CreateFrame("Button", nil, UIParent)
+					p:SetFrameStrata("FULLSCREEN_DIALOG")
+					p:SetAllPoints(slot)
+					p.slotName = bar.prefix .. n
+					p.paged = bar.paged
+					p.bar = slot:GetParent()
+					p.fill = p:CreateTexture(nil, "BACKGROUND")
+					p.fill:SetAllPoints(p)
+					p.edge = p:CreateTexture(nil, "BORDER")
+					p.edge:SetPoint("TOPLEFT", 1, -1)
+					p.edge:SetPoint("BOTTOMRIGHT", -1, 1)
+					p.edge:SetTexture(0, 0, 0, 0.35)
+					p.text = ns:CreateText(p, 11, true, "CENTER")
+					p.text:SetPoint("CENTER")
+					p:SetScript("OnClick", function(self)
+						local cur = Current()
+						if not cur then return StopPicking() end
+						cur.slot, cur.bonus, cur.page, cur.pageName = self.slotName, nil, nil, nil
+						if self.paged then
+							-- bar 1: the page showing now (form / stance page, or bar page 1-6)
+							local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
+							if offset > 0 then
+								cur.bonus = offset
+								local form = GetShapeshiftForm and GetShapeshiftForm() or 0
+								if form > 0 and GetShapeshiftFormInfo then
+									local _, formName = GetShapeshiftFormInfo(form)
+									cur.pageName = formName
+								end
+							else
+								cur.page = GetActionBarPage and GetActionBarPage() or 1
+							end
+						end
+						for _, other in ipairs(List()) do
+							if other ~= cur and SamePlace(other, cur) then other.slot, other.bonus, other.page, other.pageName = nil, nil, nil, nil end
+						end
+						StopPicking()
+						Apply()
+						Refresh()
+						Status("On " .. SlotLabel(cur) .. ". Its keybind now runs this macro" ..
+							(self.paged and " while that page shows." or "."))
+					end)
+					p:Hide()
+					pickers[#pickers + 1] = p
+				end
+			end
+		end
+	end
+	-- what's on each button now (bar 1: on the page showing now)
+	local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
+	local here = { bonus = offset > 0 and offset or nil, page = offset > 0 and nil or (GetActionBarPage and GetActionBarPage() or 1) }
+	local taken = {}
+	for _, other in ipairs(List()) do
+		if other.slot then
+			local bar = SlotInfo(other.slot)
+			if not (bar and bar.paged) or (other.bonus == here.bonus and (other.page or 1) == (here.page or 1)) then
+				taken[other.slot] = true
+			end
+		end
+	end
+	local shown = 0
+	for _, p in ipairs(pickers) do
+		if p.bar and p.bar:IsVisible() then
+			if taken[p.slotName] then
+				p.fill:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 0.55)
+				p.text:SetText("M")
+			else
+				p.fill:SetTexture(0.25, 0.85, 0.35, 0.45)
+				p.text:SetText("")
+			end
+			p:Show()
+			shown = shown + 1
+		end
+	end
+	if shown == 0 then
+		Status("No action bars are shown.", true)
+	else
+		Status("Click a button on any bar (orange = has a macro). On bar 1 it goes on the page showing now (Cat Form, a stance, or the normal bar), like normal macros.")
+	end
+end
+
+-- press a key for the macro
+local MODIFIERS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, UNKNOWN = true }
+local function KeyName(key)
+	return (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
+end
+
+local function SetKey(key)
+	local m = Current()
+	StopCapture()
+	if not m or not key then return end
+	for _, other in ipairs(List()) do
+		if other ~= m and other.key == key then other.key = nil end
+	end
+	local was = GetBindingAction(key)
+	m.key = key
+	Apply()
+	Refresh()
+	local note = ""
+	if was and was ~= "" and not was:find("^CLICK AFOExtraMacro") then
+		note = " (it was: " .. (GetBindingText(was, "BINDING_NAME_") or was) .. ")"
+	end
+	Status(key .. " now runs this macro" .. note .. ".")
+end
+
+local function StartCapture()
+	if not Current() then return end
+	StopPicking()
+	if not capture then
+		capture = CreateFrame("Frame", nil, win)
+		capture:SetAllPoints(win)
+		capture:SetFrameLevel(win:GetFrameLevel() + 20)
+		capture:EnableKeyboard(true)
+		capture:EnableMouse(true)
+		local shade = capture:CreateTexture(nil, "BACKGROUND")
+		shade:SetAllPoints(capture)
+		shade:SetTexture(0, 0, 0, 0.75)
+		local t = ns:CreateText(capture, 18, true, "CENTER")
+		t:SetPoint("CENTER", 0, 10)
+		t:SetText("Press a key (with Shift / Ctrl / Alt if you like)")
+		local t2 = ns:CreateText(capture, 13, false, "CENTER")
+		t2:SetPoint("TOP", t, "BOTTOM", 0, -8)
+		t2:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3])
+		t2:SetText("Mouse buttons 3-5 work too · Esc to cancel")
+		capture:SetScript("OnKeyDown", function(_, key)
+			if key == "ESCAPE" then StopCapture(); Status("") return end
+			if MODIFIERS[key] then return end
+			SetKey(KeyName(key))
+		end)
+		capture:SetScript("OnMouseDown", function(_, button)
+			local map = { MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 = "BUTTON5" }
+			if map[button] then SetKey(KeyName(map[button])) end
+		end)
+	end
+	capture:Show()
+end
+
+local function Select(i)
+	selected = i
+	StopPicking()
+	StopCapture()
+	Refresh()
+end
+
+local function NewMacro()
+	local list = List()
+	list[#list + 1] = { name = "Macro " .. (#list + 1), body = "#showtooltip\n/cast " }
+	Apply()
+	Select(#list)
+	win.body:SetFocus()
+	win.body:SetCursorPosition(#list[#list].body)
+end
+
+local function DeleteMacro(self)
+	if not Current() then return end
+	-- two clicks, so a misclick can't lose a macro
+	if not (self.armed and GetTime() - self.armed < 3) then
+		self.armed = GetTime()
+		self.text:SetText("SURE?")
+		return
+	end
+	self.armed = nil
+	self.text:SetText("DELETE")
+	table.remove(List(), selected)
+	Apply()
+	local n = #List()
+	Select(n > 0 and math.min(selected, n) or nil)
+	Status("Deleted.")
+end
+
+local function BuildWindow()
+	win = CreateFrame("Frame", "AllForOneMacros", UIParent)
+	win:SetSize(W, H)
+	win:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
+	win:SetFrameStrata("DIALOG")
+	win:SetScale((768 / 1080) / UIParent:GetEffectiveScale())
+	win:EnableMouse(true)
+	win:SetMovable(true)
+	win:SetClampedToScreen(true)
+	win:RegisterForDrag("LeftButton")
+	win:SetScript("OnDragStart", win.StartMoving)
+	win:SetScript("OnDragStop", win.StopMovingOrSizing)
+	ns:Skin(win)
+	win.fill:SetTexture(0.04, 0.045, 0.05, 0.96)
+	tinsert(UISpecialFrames, "AllForOneMacros")
+	win:SetScript("OnHide", function()
+		StopPicking()
+		StopCapture()
+		if applyAt then applyAt = nil; Apply() end
+	end)
+	win:SetScript("OnUpdate", function()
+		if applyAt and GetTime() >= applyAt then
+			applyAt = nil
+			Apply()
+			Saved()
+		end
+	end)
+
+	local title = Text(win, 18, true)
+	title:SetPoint("TOPLEFT", PAD, -PAD)
+	title:SetText("EXTRA MACROS")
+	local sub = Text(win, 12, false, colors.muted)
+	sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+	sub:SetText("As many as you want, for this character · they don't use the game's 18 + 36 macro slots")
+	local close = Button(win, "×", 26, function() win:Hide() end)
+	close:SetPoint("TOPRIGHT", -PAD + 4, -PAD + 4)
+
+	-- list
+	local listTop = 70
+	win.rows = {}
+	win.offset = 0
+	local listBox = CreateFrame("Frame", nil, win)
+	listBox:SetPoint("TOPLEFT", PAD, -listTop)
+	listBox:SetSize(LISTW, ROWS * ROWH)
+	listBox:EnableMouseWheel(true)
+	listBox:SetScript("OnMouseWheel", function(_, delta)
+		local maxOff = math.max(0, #List() - ROWS)
+		win.offset = math.max(0, math.min(maxOff, win.offset - delta))
+		Refresh()
+	end)
+	for r = 1, ROWS do
+		local row = CreateFrame("Button", nil, listBox)
+		row:SetSize(LISTW, ROWH - 4)
+		row:SetPoint("TOPLEFT", 0, -(r - 1) * ROWH)
+		ns:Skin(row)
+		row.name = Text(row, 13, true)
+		row.name:SetPoint("TOPLEFT", 8, -3)
+		row.name:SetPoint("RIGHT", -6, 0)
+		row.where = Text(row, 10, false, colors.muted)
+		row.where:SetPoint("BOTTOMLEFT", 8, 3)
+		row.where:SetPoint("RIGHT", -6, 0)
+		row:SetScript("OnClick", function(self) if self.index then Select(self.index) end end)
+		win.rows[r] = row
+	end
+	win.empty = Text(listBox, 13, false, colors.muted)
+	win.empty:SetPoint("TOPLEFT", 4, -4)
+	win.empty:SetWidth(LISTW - 8)
+	win.empty:SetText("No extra macros yet. Click NEW.")
+	local new = Button(win, "NEW", (LISTW - 8) / 2, NewMacro)
+	new:SetPoint("TOPLEFT", listBox, "BOTTOMLEFT", 0, -6)
+	win.delete = Button(win, "DELETE", (LISTW - 8) / 2, DeleteMacro)
+	win.delete:SetPoint("LEFT", new, "RIGHT", 8, 0)
+
+	-- editor
+	local x = PAD + LISTW + PAD
+	local ew = W - x - PAD
+	local nameLabel = Text(win, 12, true, colors.muted)
+	nameLabel:SetPoint("TOPLEFT", x, -listTop)
+	nameLabel:SetText("NAME")
+	win.name = CreateFrame("EditBox", nil, win)
+	win.name:SetSize(ew, 26)
+	win.name:SetPoint("TOPLEFT", nameLabel, "BOTTOMLEFT", 0, -4)
+	win.name:SetAutoFocus(false)
+	win.name:SetMaxLetters(24)
+	win.name:SetTextInsets(8, 8, 0, 0)
+	ns:Skin(win.name)
+	ns:Font(win.name, 14, true)
+	win.name:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	win.name:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	win.name:SetScript("OnTextChanged", function(self)
+		local m = Current()
+		if not m or self:GetText() == (m.name or "") then return end -- our own SetText
+		m.name = self:GetText()
+		Changed()
+		for _, row in ipairs(win.rows) do
+			if row.index == selected then row.name:SetText(m.name ~= "" and m.name or "(no name)") end
+		end
+	end)
+
+	local bodyLabel = Text(win, 12, true, colors.muted)
+	bodyLabel:SetPoint("TOPLEFT", win.name, "BOTTOMLEFT", 0, -12)
+	bodyLabel:SetText("MACRO")
+	local scrollBg = CreateFrame("Frame", nil, win)
+	scrollBg:SetPoint("TOPLEFT", bodyLabel, "BOTTOMLEFT", 0, -4)
+	scrollBg:SetSize(ew, 250)
+	ns:Skin(scrollBg)
+	local scroll = CreateFrame("ScrollFrame", "AllForOneMacrosScroll", scrollBg, "UIPanelScrollFrameTemplate")
+	scroll:SetPoint("TOPLEFT", 6, -6)
+	scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+	win.body = CreateFrame("EditBox", nil, scroll)
+	win.body:SetMultiLine(true)
+	win.body:SetAutoFocus(false)
+	win.body:SetWidth(ew - 40)
+	win.body:SetHeight(238)
+	ns:Font(win.body, 13, false)
+	scroll:SetScrollChild(win.body)
+	win.body:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	win.body:SetScript("OnCursorChanged", function(self, ...)
+		if ScrollingEdit_OnCursorChanged then ScrollingEdit_OnCursorChanged(self, ...) end
+	end)
+	win.body:SetScript("OnUpdate", function(self, e)
+		if ScrollingEdit_OnUpdate then ScrollingEdit_OnUpdate(self, e, scroll) end
+	end)
+	win.body:SetScript("OnTextChanged", function(self)
+		if ScrollingEdit_OnTextChanged then ScrollingEdit_OnTextChanged(self, scroll) end
+		local m = Current()
+		if not m or self:GetText() == (m.body or "") then return end -- our own SetText
+		m.body = self:GetText()
+		UpdateCounter()
+		Changed()
+	end)
+	-- clicking anywhere in the box puts the cursor in it
+	scrollBg:EnableMouse(true)
+	scrollBg:SetScript("OnMouseDown", function() win.body:SetFocus() end)
+	win.counter = Text(win, 11, false, colors.muted)
+	win.counter:SetPoint("TOPLEFT", scrollBg, "BOTTOMLEFT", 0, -6)
+
+	local whereLabel = Text(win, 12, true, colors.muted)
+	whereLabel:SetPoint("TOPLEFT", win.counter, "BOTTOMLEFT", 0, -14)
+	whereLabel:SetText("WHERE")
+	win.where = Text(win, 14, true)
+	win.where:SetPoint("TOPLEFT", whereLabel, "BOTTOMLEFT", 0, -6)
+	win.where:SetWidth(ew)
+
+	local bw = (ew - 24) / 4
+	win.place = Button(win, "PUT ON A BAR", bw, StartPicking)
+	win.place:SetPoint("TOPLEFT", win.where, "BOTTOMLEFT", 0, -10)
+	win.unplace = Button(win, "TAKE OFF BAR", bw, function()
+		local m = Current()
+		if not m or not m.slot then return end
+		m.slot, m.bonus, m.page, m.pageName = nil, nil, nil, nil
+		Apply()
+		Refresh()
+		Status("Taken off the bar. The slot shows what it had before.")
+	end)
+	win.unplace:SetPoint("LEFT", win.place, "RIGHT", 8, 0)
+	win.bind = Button(win, "SET A KEY", bw, StartCapture)
+	win.bind:SetPoint("LEFT", win.unplace, "RIGHT", 8, 0)
+	win.unbind = Button(win, "CLEAR KEY", bw, function()
+		local m = Current()
+		if not m or not m.key then return end
+		m.key = nil
+		Apply()
+		Refresh()
+		Status("Key cleared.")
+	end)
+	win.unbind:SetPoint("LEFT", win.bind, "RIGHT", 8, 0)
+
+	win.status = Text(win, 12, false, colors.muted)
+	win.status:SetPoint("BOTTOMLEFT", PAD, PAD)
+	win.status:SetPoint("RIGHT", -PAD, 0)
+
+	win.editor = { nameLabel, win.name, bodyLabel, scrollBg, win.counter, whereLabel, win.where,
+		win.place, win.unplace, win.bind, win.unbind }
+end
+
+Refresh = function()
+	if not win then return end
+	local list = List()
+	local maxOff = math.max(0, #list - ROWS)
+	if win.offset > maxOff then win.offset = maxOff end
+	if selected and not list[selected] then selected = nil end
+	for r, row in ipairs(win.rows) do
+		local i = r + win.offset
+		local m = list[i]
+		if m then
+			row.index = i
+			row.name:SetText(m.name ~= "" and m.name or "(no name)")
+			local where = {}
+			if m.slot then where[#where + 1] = SlotLabel(m) or m.slot end
+			if m.key then where[#where + 1] = "key " .. m.key end
+			row.where:SetText(#where > 0 and table.concat(where, " · ") or "not placed yet")
+			if i == selected then
+				row.fill:SetTexture(colors.kick[1] * 0.35, colors.kick[2] * 0.35, colors.kick[3] * 0.35, 1)
+			else
+				row.fill:SetTexture(colors.bg[1], colors.bg[2], colors.bg[3], 1)
+			end
+			row:Show()
+		else
+			row.index = nil
+			row:Hide()
+		end
+	end
+	if #list == 0 then win.empty:Show() else win.empty:Hide() end
+	local m = Current()
+	for _, w in ipairs(win.editor) do
+		if m then w:Show() else w:Hide() end
+	end
+	win.delete.armed = nil
+	win.delete.text:SetText("DELETE")
+	if not m then return end
+	if not win.name:HasFocus() then win.name:SetText(m.name or "") end
+	if not win.body:HasFocus() then win.body:SetText(m.body or "") end
+	UpdateCounter()
+	local where = {}
+	where[#where + 1] = m.slot and ("On " .. (SlotLabel(m) or m.slot)) or "Not on a bar"
+	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
+	win.where:SetText(table.concat(where, "  ·  "))
+end
+
+function ns:ToggleExtraMacros()
+	if not win then BuildWindow() end
+	if win:IsShown() then
+		win:Hide()
+	else
+		if not selected and #List() > 0 then selected = 1 end
+		win:Show()
+		Refresh()
+		Status("")
+	end
+end
+
+----------------------------------------------------------------------
+-- A "More macros" button on the game's macro window
+----------------------------------------------------------------------
+local function HookMacroUI()
+	if not MacroFrame or MacroFrame.afoMore then return end
+	local b = CreateFrame("Button", nil, MacroFrame, "UIPanelButtonTemplate")
+	b:SetSize(120, 22)
+	b:SetPoint("TOPLEFT", MacroFrame, "TOPRIGHT", -32, -20)
+	b:SetText("More macros")
+	b:SetScript("OnClick", function() ns:ToggleExtraMacros() end)
+	MacroFrame.afoMore = b
+end
+ns:On("ADDON_LOADED", function(_, name)
+	if name == "Blizzard_MacroUI" then HookMacroUI() end
+end)
+ns:Listen("LOGIN", HookMacroUI)

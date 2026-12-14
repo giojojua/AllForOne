@@ -95,6 +95,14 @@ In arena (with a party), short lines in party chat: `I'm stunned - Kidney Shot 6
 - Web addresses in chat (`https://…`, `www.…`, `discord.gg/…`, `warmane.com`) become blue `[links]`; click one and a box opens with it selected for Ctrl+C.
 - A dark background behind the chat (adjustable), a solid typing box with an edge in the channel's color, and the quest tracker above the chat (hidden in arena / battlegrounds).
 
+### Extra macros (more than the game's 18 + 36)
+The game gives each character 18 macro slots plus 36 shared ones, and no addon can add more. Extra macros live in AllForOne instead, so you can make as many as you want (per character), and a whole macro isn't limited to 255 characters (each line still is).
+- **Open:** `/afo macros`, the **EXTRA MACROS** button in `/afo` settings, or **More macros** next to the game's macro window.
+- **Write** a name and the macro text on the right. It's saved as you type, and it's in effect half a second later (or right after combat; macros can't be changed in combat).
+- **PUT ON A BAR:** then click any action bar button (bars 1–5). AllForOne draws the macro's button on top of that slot: the icon of its `#showtooltip` or first `/cast` / `/use` spell, cooldown, red / blue range and power colors, keybind and name. The slot's keybind now runs the macro. **TAKE OFF BAR** gives the slot back.
+- **Bar 1 works like normal macros:** placed while you're in Cat Form, Bear Form, Stealth or a stance, the macro belongs to that form's page; placed in caster form, to the normal page (and the bar page 1–6 you're on). It and its keybind only show / work while that page is up, also in combat.
+- **SET A KEY:** press any key (with Shift / Ctrl / Alt, or mouse buttons 3–5) to run the macro from that key, no button needed. Your saved keybinds aren't changed; AllForOne only takes that key while it runs, and the window tells you what the key did before.
+
 ### Vehicles
 Vehicle bars (Isle of Conquest siege engines and glaive throwers, Wintergrasp…) and the **Leave** button show normally, in and out of combat; as a passenger the Leave button sits right of action bar 1.
 
@@ -143,6 +151,7 @@ Each character has its own list (a new character starts from your old shared lis
 | `/afo test bg` | Sample battleground: raid frames, flag carriers, capture timers |
 | `/afo procs` | Open the proc window |
 | `/afo buffs` | Open the buff tracker (missing buffs) |
+| `/afo macros` | Extra macros: as many as you want, on any action bar button or keys |
 | `/afo scale 0.9` | Resize the whole UI (0.5–2) |
 | `/afo colors` | Class-colored bars on/off |
 | `/afo menu 0.6` | Idle opacity of bags + menu (0–1, default 0.6) |
