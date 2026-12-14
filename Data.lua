@@ -196,13 +196,13 @@ local cdList = {
 		{ 49376, 30, "Feral" },        -- Feral Charge - Cat
 		{ 50334, 180, "Feral" },       -- Berserk
 		{ 61336, 180, "Feral" },       -- Survival Instincts
+		{ 22842, 180, "Feral" },       -- Frenzied Regeneration
 		{ 61384, 20, "Balance" },      -- Typhoon
 		{ 53201, 90, "Balance" },      -- Starfall
 		{ 33831, 180, "Balance" },     -- Force of Nature
 		{ 16979, 15 },                 -- Feral Charge - Bear
 		{ 49802, 10 },                 -- Maim
 		{ 33357, 180 },                -- Dash
-		{ 22842, 180 },                -- Frenzied Regeneration
 		{ 48447, 480 },                -- Tranquility
 	},
 	SHAMAN = {
