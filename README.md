@@ -44,24 +44,26 @@ Puts a **red cross** right next to the health % of the enemy to kill (on their f
 - It's a strong hint, not an order: it can't see positioning or line of sight, and the enemy spec is only known once they cast something spec-specific.
 
 ### Arena analyzer
-Every arena you play is recorded from the combat log. When the match ends a small popup shows the result and how many notes there are; **OPEN REPORT** (or `/afo arena`) opens the report. Each character keeps its own history: the **last 50 arenas** of the character you're playing; older ones are deleted automatically.
+Every arena you play is recorded from the combat log. When the match ends a small popup shows the result and how many big mistakes there were; **OPEN REPORT** (or `/afo arena`) opens the report. Each character keeps its own history: the **last 50 arenas** of the character you're playing; older ones are deleted automatically.
 
-**The report**
-- **Notes** — likely mistakes, most important first:
-  - trinket used with no crowd control, on a root/silence/disarm, or with under 1.5s left
+**The report** — no paragraphs, one line per thing that happened, in order: `time · who · what`.
+- **Top:** result, map, bracket, length; both teams with specs; who died first and why (damage in the last 10 seconds, crowd control during the kill, no defensive or trinket used).
+- **Every tracked cooldown of both teams** (the same list as the cooldown icons: defensives, burst, interrupts, stuns, crowd control breakers, racials), with the spell's icon:
+  - on someone else: `Pain Suppression on you`, `Kick on Lumen`
+  - defensives show the health of whoever they protect: `Ice Block (28%)`
+  - interrupts say what they stopped: `Kick on Lumen: interrupted Flash Heal`
+  - pets count for their owner (a Felhunter's Spell Lock shows as the warlock's)
+- **Trinkets** with the crowd control they broke: `Trinket: Kidney Shot`.
+- **Deaths**, and under each of your team's deaths its last 10 seconds: damage by spell and source, crowd control, cooldowns used, trinket.
+- **Big mistakes in orange** (on the cooldown's own line when there is one):
+  - trinket with no crowd control, on a root/silence/disarm, or with under 1.5s left
   - sat in a long crowd control with your trinket ready while a teammate was under 30%
-  - died with your trinket or a life-saving defensive ready (Ice Block, Divine Shield, Cloak, Evasion, Pain Suppression, Shield Wall, Deterrence...)
+  - died with your trinket or a life-saving defensive ready
   - big defensive used above 70% health with little damage coming in
-  - interrupts that missed (dodged, or the target wasn't casting)
-  - interrupted on long casts you started while their interrupt was ready
-  - your crowd control wasted (immune, reflected, grounded; the note names the spells), landed at a quarter duration, broken early by your own team, or overlapping a teammate's. Slows / snares and Deep Freeze on a stun-immune target never count
-  - out of your healer's range for a large part of the fight (or, as a healer, teammates out of yours)
-  - little of your damage on the marked kill target
-- **Deaths** — who died when, first death, and for your team a recap of the 10 seconds before: damage by spell and source, crowd control on them / your healer, cooldowns they used.
-- **Stats** — crowd control on you (by type) and yours; trinket and defensive timings; interrupts (landed on heals / crowd control / damage, how far into the cast); damage done per target and on the kill target, damage taken by spell, biggest 3-second burst on you; healing and overhealing; dispels and purges; range.
-- **Enemies** — per enemy: died / died first, how fast they went down, trinketed (early?), defensives used or died with one unused, time crowd-controlled.
-- **Timeline** — gates, trinkets, defensives, interrupts, deaths.
-- **Trends (last 50)** — win rate, record against each enemy comp, average time crowd-controlled, interrupt success, and mistakes that repeat in your last 10 games.
+  - your interrupts that missed: dodged / parried / immune, or no cast to stop
+  - your crowd control immune, reflected or grounded, at a quarter duration, broken early by your team, or overlapping a teammate's (slows / snares and Deep Freeze on a stun-immune target never count)
+
+Matches saved before this report show their old short timeline and their big mistakes.
 
 Players and classes in a saved match come from the battleground scoreboard at the end, so leftover enemies from the previous match never get mixed in.
 

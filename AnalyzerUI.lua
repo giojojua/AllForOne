@@ -4,25 +4,13 @@ local colors = ns.colors
 local A = ns.Analyzer
 if not A then return end
 
-local W, H, LIST_W, PAD = 780, 600, 220, 16
+local W, H, LIST_W, PAD = 900, 620, 220, 16
 local win, popup
 local selected -- match shown in the report
 
-local KIND_LABEL = {
-	trinket_early = "Trinket used early / on weak crowd control",
-	trinket_held = "Sat in crowd control with trinket ready while a teammate was dying",
-	died_trinket = "Died with trinket ready",
-	died_def = "Died with a defensive ready",
-	def_early = "Defensive used at high health",
-	kick_missed = "Missed interrupts",
-	kicked_ready = "Long casts into a ready interrupt",
-	cc_wasted = "Wasted crowd control (immune / reflected / grounded)",
-	cc_quarter = "Crowd control at a quarter duration",
-	cc_broken = "Your crowd control broken early by your team",
-	cc_overlap = "Overlapped a teammate's crowd control",
-	out_of_range = "Out of healer range",
-	focus_low = "Low damage on the kill target",
-}
+-- old saved matches (before the line-by-line report): which of their notes are big mistakes
+local SHOWN_NOTES = { died_trinket = true, died_def = true, trinket_early = true, trinket_held = true,
+	def_early = true, kick_missed = true, cc_wasted = true, cc_quarter = true, cc_broken = true, cc_overlap = true }
 
 local function ClassHex(class)
 	local r, g, b = ns:ClassColor(class)
@@ -49,24 +37,6 @@ local function Top(tbl, n)
 	return list
 end
 local RESULT = { win = "|cff4dc764WIN|r", loss = "|cffe5484dLOSS|r", draw = "|cffd9d9d9DRAW|r", left = "|cff8b8f96LEFT|r" }
-
--- what to do instead, one line per kind of mistake
-local ADVICE = {
-	died_trinket = "Trinket the stun or fear that starts the kill when you're under half health.",
-	died_def = "Press your defensive around 40-50% health when you're being trained, not at 10%.",
-	trinket_held = "When a teammate is dying, trinket your long crowd control and go help them.",
-	trinket_early = "Keep your trinket for a long crowd control during a kill attempt.",
-	def_early = "Hold defensives until real damage is coming at you.",
-	kick_missed = "Interrupt later in the cast, and only casts you can see are real (watch for fakes).",
-	kicked_ready = "Fake-cast first (start, then move or cancel) to bait their interrupt before long casts.",
-	cc_wasted = "Check diminishing returns, Grounding Totem and Spell Reflection before you crowd-control.",
-	cc_quarter = "Wait for diminishing returns to reset (18s) before using the same crowd control again.",
-	cc_broken = "Call your crowd control target so your team stops hitting it.",
-	cc_overlap = "Chain crowd control after your teammate's ends, not on top of it.",
-	out_of_range = "Fight where your healer can see and reach you; pillar back toward them.",
-	focus_low = "Stay on the marked kill target; switch only when the red cross moves.",
-}
-A.ADVICE = ADVICE
 
 local function IsMe(name) return name and name == UnitName("player") end
 local function DeadName(d)
@@ -129,52 +99,60 @@ function A:Verdict(m)
 	return out
 end
 
--- the serious mistakes only (heavy notes), one per kind, at most 3
-function A:Fixes(m)
-	local out, seen = {}, {}
-	for _, n in ipairs(m.notes or {}) do
-		if (n.w or 1) >= 2 and not seen[n.kind] then
-			seen[n.kind] = true
-			out[#out + 1] = { text = n.text, fix = ADVICE[n.kind] }
-			if #out == 3 then break end
+----------------------------------------------------------------------
+-- Report: the result, who died first and why, then one line per thing that happened
+-- (time · who · what): every tracked cooldown of both teams, trinkets, deaths with their
+-- last 10 seconds, and big mistakes in orange.
+----------------------------------------------------------------------
+local ICON_WARN = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:15:15|t "
+local ICON_DEATH = "|TInterface\\TargetingFrame\\UI-TargetingFrame-Skull:15:15|t "
+local WARN, DEATH, MUTED = "ff8f52", "e5484d", "9a9ca0"
+local function Icon(tex)
+	return tex and ("|T" .. tex .. ":15:15:0:0:64:64:5:59:5:59|t ") or ""
+end
+local function SpellIcon(l)
+	if l.k == "trinket" then return ns.trinketIcon end
+	local r = l.spell and ((l.class and ns.CD[l.class .. ":" .. l.spell]) or ns.Racial[l.spell])
+	return r and r.icon
+end
+local function WhoText(l)
+	if l.k == "warn" or l.k == "gates" then return "" end
+	local name = l.me and "You" or (l.who or "?")
+	return l.class and format("|cff%s%s|r", ClassHex(l.class), name) or name
+end
+local function WhatText(l)
+	if l.k == "gates" then return "|cff" .. MUTED .. "Gates open|r" end
+	if l.k == "warn" then return ICON_WARN .. "|cff" .. WARN .. (l.text or "") .. "|r" end
+	if l.k == "death" then return ICON_DEATH .. "|cff" .. DEATH .. "died|r" end
+	local text = (l.k == "trinket") and "Trinket" or (l.spell or "?")
+	if l.on then text = text .. " on " .. l.on end
+	if l.pct then text = text .. format(" (%d%%)", l.pct) end
+	if l.res then text = text .. ": " .. l.res end
+	if l.warn then return ICON_WARN .. Icon(SpellIcon(l)) .. "|cff" .. WARN .. text .. "|r" end
+	return Icon(SpellIcon(l)) .. text
+end
+-- the last 10 seconds before a teammate died, under their death line
+local function RecapRows(m, l, Row)
+	for _, d in ipairs(m.deaths or {}) do
+		local r = d.recap
+		if r and (d.name or ""):match("^[^-]+") == l.who and math.abs((d.t or 0) - l.t) <= 1.5 then
+			if (r.total or 0) > 0 then
+				local parts = {}
+				for _, x in ipairs(Top(r.dmg, 3)) do parts[#parts + 1] = x.k .. " " .. Short(x.v) end
+				Row("", "", "last 10s: " .. Short(r.total) .. " damage · " .. table.concat(parts, ", "), true)
+			end
+			if #(r.cc or {}) > 0 then Row("", "", "crowd control: " .. table.concat(r.cc, ", "), true) end
+			if #(r.cds or {}) > 0 then Row("", "", "cooldowns used: " .. table.concat(r.cds, ", "), true) end
+			if r.trinket then Row("", "", "used their trinket", true) end
+			return
 		end
 	end
-	return out
 end
 
-local function CompactLines(m)
+function A:ReportLines(m)
 	local L = {}
-	local function H(t) L[#L + 1] = { text = t, header = true } end
 	local function T(t, muted) L[#L + 1] = { text = t, muted = muted } end
-	local function Gap() L[#L + 1] = { gap = true } end
-	L[#L + 1] = { text = format("%s  ·  %s  ·  %s", RESULT[m.result or "left"] or "?", m.map or "?", A.Fmt(m.duration or 0)), title = true }
-	local them = {}
-	for _, e in ipairs(m.enemies or {}) do them[#them + 1] = Who(e) end
-	T("vs " .. table.concat(them, ", "), true)
-	Gap()
-	H(m.result == "win" and "WHY YOU WON" or (m.result == "loss" and "WHY YOU LOST" or "RESULT"))
-	for _, v in ipairs(A:Verdict(m)) do T(v) end
-	Gap()
-	H("FIX FIRST")
-	local fixes = A:Fixes(m)
-	if #fixes == 0 then T("No serious mistakes found.", true) end
-	for _, f in ipairs(fixes) do
-		T("• " .. f.text)
-		if f.fix then T("   |cff4dc764→|r " .. f.fix, true) end
-	end
-	return L
-end
-
-----------------------------------------------------------------------
--- Report text (a list of lines, also used by the tests)
-----------------------------------------------------------------------
-local showFull = false -- the report window starts on the short version
-function A:ReportLines(m, full)
-	if full == nil then full = showFull end
-	if not full then return CompactLines(m) end
-	local L = {}
-	local function H(t) L[#L + 1] = { text = t, header = true } end
-	local function T(t, muted) L[#L + 1] = { text = t, muted = muted } end
+	local function Row(a, b, c, muted) L[#L + 1] = { cols = { a, b, c }, muted = muted } end
 	local function Gap() L[#L + 1] = { gap = true } end
 
 	L[#L + 1] = { text = format("%s  ·  %s  ·  %s  ·  %s", RESULT[m.result or "left"] or "?", m.map or "?",
@@ -186,142 +164,37 @@ function A:ReportLines(m, full)
 	T("You: " .. table.concat(us, ", "))
 	T("Them: " .. table.concat(them, ", "))
 	Gap()
-
-	H("NOTES")
-	if #(m.notes or {}) == 0 then
-		T("No mistakes spotted in what the addon can see.", true)
+	for _, v in ipairs(A:Verdict(m)) do T(v) end
+	Gap()
+	if m.lines then
+		for _, packed in ipairs(m.lines) do
+			local l = A.Unpack(packed)
+			Row(A.Fmt(l.t), WhoText(l), WhatText(l))
+			if l.k == "death" then RecapRows(m, l, Row) end
+		end
+		if #m.lines == 0 then T("Nothing recorded.", true) end
 	else
-		for _, n in ipairs(m.notes) do T("• " .. n.text) end
-	end
-	Gap()
-
-	H("DEATHS")
-	if #(m.deaths or {}) == 0 then T("Nobody died.", true) end
-	for _, d in ipairs(m.deaths or {}) do
-		local side = d.side == "us" and "|cffe5484d(your team)|r" or "|cff4dc764(enemy)|r"
-		T(format("%s  %s died %s%s", A.Fmt(d.t), d.class and format("|cff%s%s|r", ClassHex(d.class), d.name) or d.name, side, d.first and "  · first death" or ""))
-		local r = d.recap
-		if r then
-			if r.total > 0 then
-				local parts = {}
-				for _, x in ipairs(Top(r.dmg, 3)) do parts[#parts + 1] = x.k .. " " .. Short(x.v) end
-				T("    last 10s: " .. Short(r.total) .. " damage — " .. table.concat(parts, ", "), true)
-			end
-			if #r.cc > 0 then T("    crowd control: " .. table.concat(r.cc, ", "), true) end
-			if #r.cds > 0 then T("    cooldowns used: " .. table.concat(r.cds, ", "), true) end
-			if r.trinket then T("    used their trinket", true) end
-		end
-	end
-	Gap()
-
-	local cc = m.cc or {}
-	H("CROWD CONTROL")
-	local parts = {}
-	for _, x in ipairs(Top(cc.onMe, 6)) do parts[#parts + 1] = format("%s %ds", x.k, floor(x.v + 0.5)) end
-	T(format("On you: %ds%s", floor((cc.onMeTime or 0) + 0.5), #parts > 0 and ("  (" .. table.concat(parts, ", ") .. ")") or ""))
-	T(format("Yours: %d landed, %ds total  ·  wasted %d  ·  quarter duration %d  ·  broken by team %d  ·  overlaps %d",
-		cc.mine or 0, floor((cc.mineTime or 0) + 0.5), cc.wasted or 0, cc.quarter or 0, cc.broken or 0, cc.overlap or 0))
-	Gap()
-
-	H("TRINKET AND DEFENSIVES")
-	local tr = m.trinket or {}
-	if #(tr.uses or {}) == 0 then T("Trinket not used.", true) end
-	for _, u in ipairs(tr.uses or {}) do
-		T(format("%s  trinket%s", A.Fmt(u.t), u.cc and format(" on %s%s", u.cc, u.left and format(" (%.1fs left)", u.left) or "") or " (no crowd control)"))
-	end
-	for _, d in ipairs((m.defs and m.defs.used) or {}) do
-		T(format("%s  %s at %d%% health", A.Fmt(d.t), d.spell, floor(d.hp * 100 + 0.5)))
-	end
-	Gap()
-
-	local k = m.kicks or {}
-	H("INTERRUPTS")
-	local avg
-	if k.reaction and #k.reaction > 0 then
-		local s = 0
-		for _, v in ipairs(k.reaction) do s = s + v end
-		avg = s / #k.reaction
-	end
-	T(format("Yours: %d used  ·  %d landed (%d heals, %d crowd control, %d damage)%s  ·  %d missed%s",
-		k.cast or 0, k.landed or 0, k.onHeal or 0, k.onCC or 0, k.onDamage or 0,
-		(k.silenced or 0) > 0 and format("  ·  %d silenced (no cast to stop)", k.silenced) or "", k.missed or 0,
-		avg and format("  ·  on average %d%% into the cast", floor(avg * 100 + 0.5)) or ""))
-	T(format("On you: %d  ·  %d were long casts started while their interrupt was ready", k.taken or 0, k.takenIntoReady or 0))
-	Gap()
-
-	local dmg, heal = m.dmg or {}, m.heal or {}
-	H("DAMAGE AND HEALING")
-	parts = {}
-	for _, x in ipairs(Top(dmg.doneOn, 4)) do
-		parts[#parts + 1] = format("%s %d%%", x.k, dmg.done > 0 and floor(x.v / dmg.done * 100 + 0.5) or 0)
-	end
-	T(format("Done: %s%s", Short(dmg.done), #parts > 0 and ("  (" .. table.concat(parts, ", ") .. ")") or ""))
-	if dmg.onKillPct then T(format("On the marked kill target: %d%%", floor(dmg.onKillPct * 100 + 0.5))) end
-	parts = {}
-	for _, x in ipairs(Top(dmg.takenFrom, 4)) do parts[#parts + 1] = x.k .. " " .. Short(x.v) end
-	T(format("Taken: %s%s", Short(dmg.taken), #parts > 0 and ("  (" .. table.concat(parts, ", ") .. ")") or ""))
-	if (dmg.burst or 0) > 0 then
-		parts = {}
-		for _, x in ipairs(Top(dmg.burstSpells, 3)) do parts[#parts + 1] = x.k end
-		T(format("Biggest burst on you: %s in 3s at %s (%s)", Short(dmg.burst), A.Fmt(dmg.burstAt or 0), table.concat(parts, ", ")))
-	end
-	T(format("Healing: %s done (%d%% overheal)  ·  %s received", Short(heal.done),
-		(heal.done or 0) > 0 and floor((heal.over or 0) / heal.done * 100 + 0.5) or 0, Short(heal.received)))
-	local dp = m.dispels or {}
-	T(format("Dispels: %d on your team  ·  %d purges  ·  %d by the enemy on your team", dp.cleanse or 0, dp.purge or 0, dp.enemy or 0))
-	Gap()
-
-	local rg = m.range or {}
-	H("RANGE")
-	T(format("In combat %ds  ·  out of your healer's range %ds  ·  teammates out of your range %ds  ·  no enemy targeted %ds",
-		rg.combat or 0, rg.outHealer or 0, rg.mateOut or 0, rg.noTarget or 0))
-	Gap()
-
-	H("ENEMIES")
-	for _, e in ipairs(m.enemies or {}) do
-		local bits = {}
-		if e.died then bits[#bits + 1] = e.diedFirst and "died first" or "died" end
-		if e.ttd then bits[#bits + 1] = format("went down in %ds", floor(e.ttd + 0.5)) end
-		if (e.trinkets or 0) > 0 then bits[#bits + 1] = (e.trinketEarly or 0) > 0 and "trinketed early" or "trinketed" end
-		local defs = {}
-		for s in pairs(e.defUsed or {}) do defs[#defs + 1] = s end
-		if #defs > 0 then bits[#bits + 1] = "used " .. table.concat(defs, ", ") end
-		if e.unusedDef then bits[#bits + 1] = "died with a defensive unused" end
-		if (e.ccTime or 0) > 0 then bits[#bits + 1] = format("crowd-controlled %ds", floor(e.ccTime + 0.5)) end
-		T(format("#%s %s %s — %s", e.n or "?", e.name or "?", Who(e), #bits > 0 and table.concat(bits, " · ") or "nothing notable"))
-	end
-	Gap()
-
-	H("TIMELINE")
-	if #(m.timeline or {}) == 0 then T("—", true) end
-	for _, t in ipairs(m.timeline or {}) do T(A.Fmt(t.t) .. "  " .. t.text, true) end
-	Gap()
-
-	local tr2 = A:Trends()
-	if tr2.games > 0 then
-		H(format("TRENDS  (your last %d arenas)", tr2.games))
-		local draws = tr2.draws or 0
-		T(format("Win rate %d%%  ·  %d wins, %d losses%s", floor(tr2.wins / tr2.games * 100 + 0.5), tr2.wins, tr2.games - tr2.wins - draws,
-			draws > 0 and format(", %d draw%s", draws, draws == 1 and "" or "s") or ""))
-		T(format("Crowd-controlled %ds per game on average  ·  interrupts landed %d%%",
-			floor(tr2.ccOnMe / tr2.games + 0.5), tr2.kicksCast > 0 and floor(tr2.kicksLanded / tr2.kicksCast * 100 + 0.5) or 0))
-		local comps = {}
-		for comp, c in pairs(tr2.comps) do comps[#comps + 1] = { comp = comp, c = c } end
-		table.sort(comps, function(a, b) return a.c.games > b.c.games end)
-		for i = 1, math.min(6, #comps) do
-			local x = comps[i]
-			local names = {}
-			for token in x.comp:gmatch("[^+]+") do names[#names + 1] = format("|cff%s%s|r", ClassHex(token), ClassName(token)) end
-			T(format("vs %s: %d–%d", table.concat(names, " + "), x.c.wins, x.c.games - x.c.wins))
-		end
-		local reps = {}
-		for kind, n in pairs(tr2.mistakes) do if n >= 2 then reps[#reps + 1] = { kind = kind, n = n } end end
-		table.sort(reps, function(a, b) return a.n > b.n end)
-		for _, r in ipairs(reps) do
-			T(format("|cfff2b33dRepeat:|r %s — %d of your last %d games", KIND_LABEL[r.kind] or r.kind, r.n, tr2.last))
+		-- recorded before the line-by-line report: its short timeline, then its big mistakes
+		for _, t in ipairs(m.timeline or {}) do Row(A.Fmt(t.t), "", t.text) end
+		for _, n in ipairs(m.notes or {}) do
+			if SHOWN_NOTES[n.kind] then Row("", "", ICON_WARN .. "|cff" .. WARN .. (n.text or "") .. "|r") end
 		end
 	end
 	return L
+end
+
+-- big mistakes in a match (the popup counts them)
+function A:MistakeCount(m)
+	local n = 0
+	if m.lines then
+		for _, packed in ipairs(m.lines) do
+			local l = A.Unpack(packed)
+			if l.k == "warn" or l.warn then n = n + 1 end
+		end
+	else
+		for _, x in ipairs(m.notes or {}) do if SHOWN_NOTES[x.kind] then n = n + 1 end end
+	end
+	return n
 end
 
 ----------------------------------------------------------------------
@@ -393,39 +266,59 @@ local function Scroll(parent, w, h)
 	return sf
 end
 
+local COL_X, COL_W = { 0, 46, 172 }, { 42, 122 } -- time · who · what (the rest of the width)
 local function ShowReport(m)
 	selected = m
 	local child = content.child
 	local width = child:GetWidth()
 	for _, fs in ipairs(lines) do fs:Hide() end
 	if not m then content:UpdateBar(); content:ScrollTo(0) return end
+	local used = 0
+	local function FS()
+		used = used + 1
+		local fs = lines[used]
+		if not fs then
+			fs = child:CreateFontString(nil, "OVERLAY")
+			fs:SetJustifyH("LEFT")
+			fs:SetJustifyV("TOP")
+			lines[used] = fs
+		end
+		return fs
+	end
 	local y = 0
-	local i = 0
 	for _, l in ipairs(A:ReportLines(m)) do
 		if l.gap then
 			y = y + 10
-		else
-			i = i + 1
-			local fs = lines[i]
-			if not fs then
-				fs = child:CreateFontString(nil, "OVERLAY")
-				fs:SetJustifyH("LEFT")
-				fs:SetJustifyV("TOP")
-				lines[i] = fs
+		elseif l.cols then
+			local h = 17
+			for c = 1, 3 do
+				local fs = FS()
+				ns:Font(fs, 13, false)
+				local w = COL_W[c] or (width - COL_X[c])
+				fs:SetWidth(w)
+				fs:SetText(l.cols[c] or "")
+				if c == 1 or l.muted then fs:SetTextColor(0.6, 0.61, 0.64) else fs:SetTextColor(1, 1, 1) end
+				fs:ClearAllPoints()
+				fs:SetPoint("TOPLEFT", child, "TOPLEFT", COL_X[c], -y)
+				local wraps = math.max(1, ceil((fs:GetStringWidth() or 0) / math.max(1, w)))
+				fs:SetHeight(17 * wraps)
+				fs:Show()
+				h = math.max(h, 17 * wraps)
 			end
-			ns:Font(fs, l.title and 18 or (l.header and 12 or 13), l.title or l.header)
+			y = y + h + 1
+		else
+			local fs = FS()
+			ns:Font(fs, l.title and 18 or 13, l.title)
 			fs:SetWidth(width)
 			fs:SetText(l.text)
-			if l.header then fs:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3])
-			elseif l.muted then fs:SetTextColor(0.72, 0.73, 0.75)
-			else fs:SetTextColor(1, 1, 1) end
+			if l.muted then fs:SetTextColor(0.72, 0.73, 0.75) else fs:SetTextColor(1, 1, 1) end
 			fs:ClearAllPoints()
 			fs:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
-			local lineH = (l.title and 22) or (l.header and 16) or 17
+			local lineH = l.title and 22 or 17
 			local wraps = math.max(1, ceil((fs:GetStringWidth() or 0) / math.max(1, width)))
 			fs:SetHeight(lineH * wraps)
 			fs:Show()
-			y = y + lineH * wraps + (l.header and 4 or 1)
+			y = y + lineH * wraps + 1
 		end
 	end
 	child:SetHeight(y + 10)
@@ -513,15 +406,9 @@ local function Build()
 	local sub = ns:CreateText(win, 12, false, "LEFT")
 	sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
 	sub:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3])
-	sub:SetText("This character's last 50 arenas · notes are hints from what the addon can see, not a grade")
+	sub:SetText("This character's last 50 arenas · every cooldown, trinket and death, line by line · big mistakes in orange")
 	local close = Button(win, "×", 24, function() win:Hide() end)
 	close:SetPoint("TOPRIGHT", -PAD + 4, -PAD + 4)
-	win.toggle = Button(win, "FULL REPORT", 120, function(self)
-		showFull = not showFull
-		self.text:SetText(showFull and "SHORT REPORT" or "FULL REPORT")
-		ShowReport(selected)
-	end)
-	win.toggle:SetPoint("RIGHT", close, "LEFT", -8, 0)
 
 	local top = 62
 	list = Scroll(win, LIST_W, H - top - PAD)
@@ -580,9 +467,9 @@ local function ShowPopup(m)
 		end)
 	end
 	popup.match = m
-	local fixes = A:Fixes(m)
+	local n = A:MistakeCount(m)
 	popup.text:SetText(format("%s  %s  ·  %s", RESULT[m.result or "left"] or "?", A.Fmt(m.duration or 0),
-		#fixes == 0 and "no serious mistakes" or format("%d thing%s to fix", #fixes, #fixes == 1 and "" or "s")))
+		n == 0 and "no big mistakes" or format("%d mistake%s", n, n == 1 and "" or "s")))
 	popup.reason:SetText((A:Verdict(m)[1] or ""))
 	popup.left = 30
 	popup:Show()
@@ -595,37 +482,49 @@ ns:Listen("ANALYZER_MATCH", function(m) ShowPopup(m) end)
 ----------------------------------------------------------------------
 function A:Sample()
 	local _, myClass = UnitClass("player")
+	local me = UnitName("player")
+	local function N(id, fallback) return GetSpellInfo(id) or fallback end
+	-- your class: a defensive, a class cooldown, and a defensive used too early
+	local DEF = { DRUID = { 22812, 61336 }, MAGE = { 43039, 45438 }, PALADIN = { 498, 642 }, ROGUE = { 26669, 31224 },
+		WARRIOR = { 55694, 871 }, HUNTER = { 19263, 19263 }, PRIEST = { 33206, 47585 }, SHAMAN = { 30823, 30823 },
+		DEATHKNIGHT = { 48707, 48792 }, WARLOCK = { 47860, 47860 } }
+	local def = DEF[myClass or ""] or DEF.DRUID
+	local mine = ns.classCooldowns and ns.classCooldowns[myClass] or {}
+	local c1 = N(def[1], "Barkskin")
+	local c2 = mine[1] and mine[1].name or N(29166, "Innervate")
+	local c3 = N(def[2], "Survival Instincts")
+	local P = A.Pack
 	local m = {
 		test = true, date = date("%Y-%m-%d %H:%M"), map = "Nagrand Arena", bracket = 3, duration = 163, result = "loss",
 		myClass = myClass, mySpec = nil, comp = "PALADIN+ROGUE+WARRIOR",
-		teamInfo = { { name = UnitName("player"), class = myClass }, { name = "Lumen", class = "PRIEST", spec = "Discipline" }, { name = "Shade", class = "ROGUE", spec = "Subtlety" } },
+		teamInfo = { { name = me, class = myClass }, { name = "Lumen", class = "PRIEST", spec = "Discipline" }, { name = "Shade", class = "ROGUE", spec = "Subtlety" } },
 		enemies = {
-			{ n = 1, name = "Grimtusk", class = "WARRIOR", spec = "Arms", died = false, trinkets = 1, trinketEarly = 1, defUsed = {}, ccTime = 14, dmgTaken = 52000 },
-			{ n = 2, name = "Vex", class = "ROGUE", spec = "Subtlety", trinkets = 1, trinketEarly = 0, defUsed = { ["Cloak of Shadows"] = true }, ccTime = 9, dmgTaken = 31000 },
-			{ n = 3, name = "Valor", class = "PALADIN", spec = "Holy", trinkets = 0, trinketEarly = 0, defUsed = {}, ccTime = 22, dmgTaken = 18000 },
-		},
-		notes = {
-			{ kind = "trinket_held", text = "Sat in Fear (8s) with your trinket ready while Lumen was at 21% (2:31)", w = 3 },
-			{ kind = "died_def", text = "You died with Ice Block ready", w = 3 },
-			{ kind = "kicked_ready", text = "You were interrupted 3 times; 2 were long casts started while their interrupt was ready - fake-cast first", w = 2 },
-			{ kind = "cc_wasted", text = "1 of your crowd controls were wasted: 1 immune (Polymorph)", w = 2 },
+			{ n = 1, name = "Grimtusk", class = "WARRIOR", spec = "Arms", trinkets = 1, defUsed = {} },
+			{ n = 2, name = "Vex", class = "ROGUE", spec = "Subtlety", trinkets = 0, defUsed = {} },
+			{ n = 3, name = "Valor", class = "PALADIN", spec = "Holy", trinkets = 0, defUsed = {} },
 		},
 		deaths = {
 			{ name = "Lumen", class = "PRIEST", side = "us", t = 158, first = true,
 				recap = { total = 24800, dmg = { ["Mortal Strike (Grimtusk)"] = 9100, ["Eviscerate (Vex)"] = 7400, ["Melee (Grimtusk)"] = 5200 },
-					cc = { "Fear on " .. (UnitName("player") or "you"), "Kidney Shot on them" }, cds = { "Pain Suppression" } } },
+					cc = { "Fear on " .. (me or "you"), "Kidney Shot on them" }, cds = { N(33206, "Pain Suppression") } } },
 		},
-		cc = { onMe = { fear = 12, stun = 7, incap = 4 }, onMeTime = 23, mine = 7, mineTime = 26, wasted = 1, immune = 1, reflected = 0, grounded = 0, quarter = 1, broken = 1, overlap = 0 },
-		trinket = { uses = { { t = 41, cc = "Kidney Shot", left = 3.2 } } },
-		defs = { used = {} },
-		kicks = { cast = 5, landed = 3, missed = 2, onHeal = 2, onCC = 1, onDamage = 0, reaction = { 0.55, 0.7, 0.62 }, taken = 3, takenIntoReady = 2 },
-		dmg = { done = 61000, doneOn = { Grimtusk = 30000, Vex = 21000, Valor = 10000 }, onKill = 30000, onKillPct = 0.49, taken = 47000,
-			takenFrom = { ["Mortal Strike"] = 14000, Eviscerate = 9000, Melee = 12000 }, burst = 11800, burstAt = 154, burstSpells = { ["Mortal Strike"] = 6000, Overpower = 3000, Melee = 2800 } },
-		heal = { done = 4000, over = 900, received = 38000 },
-		dispels = { cleanse = 0, purge = 2, enemy = 3 },
-		range = { combat = 150, outHealer = 31, mateOut = 0, noTarget = 6 },
-		timeline = { { t = 0, text = "Gates open" }, { t = 41, text = "You trinketed Kidney Shot" }, { t = 77, text = "#2 Vex used Cloak of Shadows" },
-			{ t = 120, text = "#1 Grimtusk trinketed" }, { t = 151, text = "You interrupted Flash of Light" }, { t = 158, text = "Lumen died" } },
+		lines = {
+			P({ t = 0, k = "gates" }),
+			P({ t = 14, k = "cd", who = "Vex", class = "ROGUE", spell = N(1766, "Kick"), on = "Lumen", res = "interrupted " .. N(48071, "Flash Heal") }),
+			P({ t = 21, k = "cd", who = "Vex", class = "ROGUE", spell = N(51713, "Shadow Dance") }),
+			P({ t = 22, k = "cd", who = me, class = myClass, me = true, spell = c1, pct = 78 }),
+			P({ t = 29, k = "cd", who = "Lumen", class = "PRIEST", spell = N(33206, "Pain Suppression"), on = "you", pct = 34 }),
+			P({ t = 34, k = "trinket", who = me, class = myClass, me = true, res = N(408, "Kidney Shot") }),
+			P({ t = 41, k = "cd", who = "Grimtusk", class = "WARRIOR", spell = N(5246, "Intimidating Shout") }),
+			P({ t = 58, k = "cd", who = me, class = myClass, me = true, spell = c2 }),
+			P({ t = 64, k = "cd", who = me, class = myClass, me = true, spell = c3, pct = 92, warn = true, res = "little damage coming in" }),
+			P({ t = 77, k = "cd", who = "Vex", class = "ROGUE", spell = N(31224, "Cloak of Shadows"), pct = 41 }),
+			P({ t = 96, k = "cd", who = "Shade", class = "ROGUE", spell = N(1766, "Kick"), on = "Valor", res = "interrupted " .. N(48782, "Holy Light") }),
+			P({ t = 112, k = "warn", me = true, text = N(118, "Polymorph") .. " on Valor: immune" }),
+			P({ t = 120, k = "trinket", who = "Grimtusk", class = "WARRIOR", res = N(6215, "Fear") }),
+			P({ t = 151, k = "warn", me = true, text = "Sat in " .. N(6215, "Fear") .. " (8s) with trinket ready while Lumen was at 21%" }),
+			P({ t = 158, k = "death", who = "Lumen", class = "PRIEST" }),
+		},
 	}
 	A:Open(m, m)
 end
