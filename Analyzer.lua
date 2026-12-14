@@ -1,7 +1,7 @@
 -- AllForOne: arena analyzer — recording, analysis and history
 -- Records every arena match from the combat log (what 3.3.5 shows within ~50 yards) and, when
--- the match ends, turns it into a report: notes on likely mistakes, a death recap, stats and a
--- short timeline. The last 50 matches are kept (older ones are deleted); per-enemy history
+-- the match ends, turns it into a report: one line per thing that happened, in order (every
+-- tracked cooldown of both teams, trinkets, deaths with a recap, and big mistakes). The last 50 matches are kept (older ones are deleted); per-enemy history
 -- (died first, wasted trinket, unused defensive...) is built from those same 50 matches, so it
 -- ages out with them. The kill target helper reads that history.
 local _, ns = ...
@@ -59,6 +59,14 @@ local ENEMY_DEFENSIVES = {
 	PRIEST = { 33206, 47585 }, DRUID = { 22812, 61336 }, SHAMAN = { 30823 }, DEATHKNIGHT = { 48792 }, WARLOCK = {},
 }
 local HEALER_SPECS = { Holy = true, Discipline = true, Restoration = true }
+-- defensives: their report line shows the health of whoever they protect
+local DEFENSIVES = {
+	45438, 642, 498, 10278, 6940, 64205, 871, 12975, 55694, 26669, 31224, 19263, 22812, 61336, 22842,
+	33206, 47788, 47585, 48173, 48792, 48707, 49039, 30823, 43039,
+} -- Ice Block, Divine Shield, Divine Protection, Hand of Protection, Hand of Sacrifice, Divine Sacrifice,
+  -- Shield Wall, Last Stand, Enraged Regeneration, Evasion, Cloak of Shadows, Deterrence, Barkskin,
+  -- Survival Instincts, Frenzied Regeneration, Pain Suppression, Guardian Spirit, Dispersion,
+  -- Desperate Prayer, Icebound Fortitude, Anti-Magic Shell, Lichborne, Shamanistic Rage, Ice Barrier
 
 local N = {}      -- id -> name
 local IS = {}     -- set name -> kind
@@ -90,6 +98,8 @@ local function BuildSets()
 	for _, id in ipairs(IMMUNE_OK) do IS.immuneOk[Name(id)] = true end
 	IS.kickSilence = {}
 	for _, id in ipairs(KICK_SILENCES) do IS.kickSilence[Name(id)] = true end
+	IS.def = {}
+	for _, id in ipairs(DEFENSIVES) do IS.def[Name(id)] = true end
 end
 
 -- do you have a talent that makes your interrupt silence too?
@@ -197,10 +207,49 @@ local function Fmt(sec)
 end
 A.Fmt = Fmt
 
-local function Timeline(text, t)
-	if not M or #M.timeline >= 60 then return end
-	M.timeline[#M.timeline + 1] = { t = Clock(t or Now()), text = text }
+-- The report: one line per thing that happened, in order. Saved as short tab-separated text
+-- (50 matches add up): time, kind, who, class, you?, spell, on whom, health %, result,
+-- mistake?, mistake text.
+local MAX_LINES = 250
+local FIELDS = { "k", "who", "class", "me", "spell", "on", "pct", "res", "warn", "text" }
+local function Line(l, at)
+	if not M or not M.start or #M.lines >= MAX_LINES then return end
+	l.at = at or Now()
+	l.t = Clock(l.at)
+	M.lines[#M.lines + 1] = l
+	return l
 end
+-- a big mistake: marks the cooldown line it's about (orange, with the reason), or gets a line
+local function Warn(text, at, line, reason)
+	if line then
+		line.warn, line.res = true, reason
+		return line
+	end
+	return Line({ k = "warn", me = true, text = text }, at)
+end
+local function Pack(l)
+	local out = { floor((l.t or 0) + 0.5) }
+	for i, f in ipairs(FIELDS) do
+		local v = l[f]
+		if v == true then v = 1 elseif v == nil or v == false then v = "" end
+		out[i + 1] = (tostring(v):gsub("\t", " "))
+	end
+	return table.concat(out, "\t")
+end
+function A.Unpack(s)
+	local l, i = {}, 0
+	for v in (s .. "\t"):gmatch("([^\t]*)\t") do
+		i = i + 1
+		if i == 1 then
+			l.t = tonumber(v) or 0
+		elseif v ~= "" and FIELDS[i - 1] then
+			l[FIELDS[i - 1]] = v
+		end
+	end
+	l.me, l.warn, l.pct = l.me ~= nil, l.warn ~= nil, tonumber(l.pct or "")
+	return l
+end
+A.Pack = Pack
 
 local function Note(kind, text, weight)
 	if not M then return end
@@ -283,6 +332,66 @@ local function HealthPct(unit)
 	return UnitHealth(unit) / max
 end
 
+local function NameOnly(n) return n and n:match("^[^-]+") end
+local function UnitOf(g)
+	if not g then return end
+	if team[g] then return team[g] end
+	local e = enemies[g]
+	return e and e.unit
+end
+
+-- who cast it: you, a teammate or an enemy (a pet counts for its owner)
+local function Caster(src)
+	local g = src
+	if src and pets[src] then
+		local o = ns.ownerOf and ns.ownerOf[src]
+		g = o and o.guid
+	end
+	if not g then return end
+	if g == Me() then return { me = true, who = UnitName("player"), class = M.myClass }, g end
+	if team[g] then
+		local t = M.teamSeen[g]
+		return { who = NameOnly(t and t.name) or UnitName(team[g]), class = (t and t.class) or select(2, UnitClass(team[g])) }, g
+	end
+	local e = enemies[g]
+	if e then return { who = NameOnly(e.name), class = e.class, enemy = true }, g end
+end
+
+-- the strongest crowd control on a unit right now (its name)
+local function CCOn(unit)
+	if not (unit and UnitExists(unit)) then return end
+	local best, bestP
+	for i = 1, 40 do
+		local name = UnitAura(unit, i, "HARMFUL")
+		if not name then break end
+		local cc = ns.CC[name]
+		local p = cc and (ns.ccPriority[cc.cat] or 0)
+		if p and (not bestP or p > bestP) then best, bestP = name, p end
+	end
+	return best
+end
+
+-- a line for every tracked cooldown anyone in the match uses (interrupts and stuns too)
+local function CooldownLine(src, dst, dstName, spell, now)
+	if not (M.start and spell) then return end
+	local who, g = Caster(src)
+	if not who then return end
+	local trinket = ns.Trinket[spell]
+	if not trinket and not ((who.class and ns.CD[who.class .. ":" .. spell]) or ns.Racial[spell]) then return end
+	local l = { k = trinket and "trinket" or "cd", who = who.who, class = who.class, me = who.me, spell = spell }
+	-- on someone else: their name; defensives: the health of whoever they protect
+	local unit
+	if dst and dst ~= g and dst ~= src and dstName then
+		l.on = (dst == Me()) and "you" or NameOnly(dstName)
+		if (who.enemy and IsEnemy(dst)) or (not who.enemy and IsTeam(dst)) then unit = UnitOf(dst) end
+	else
+		unit = UnitOf(g)
+	end
+	if IS.def[spell] and unit and UnitExists(unit) then l.pct = floor(HealthPct(unit) * 100 + 0.5) end
+	M.lastLine[src] = l
+	return Line(l, now)
+end
+
 ----------------------------------------------------------------------
 -- Your trinket / defensives readiness
 ----------------------------------------------------------------------
@@ -360,7 +469,7 @@ local function Begin()
 		start = nil, entered = Now(),
 		myClass = select(2, UnitClass("player")), mySpec = MySpec(),
 		enemies = {}, enemyByGUID = {}, teamInfo = {}, teamSeen = {},
-		notes = {}, timeline = {}, deaths = {},
+		notes = {}, lines = {}, lastLine = {}, deaths = {},
 		cc = { onMe = {}, onMeTime = 0, bySource = {}, mine = 0, mineTime = 0, wasted = 0, immune = 0, reflected = 0,
 			grounded = 0, quarter = 0, broken = 0, overlap = 0 },
 		trinket = { uses = {}, held = {} },
@@ -381,7 +490,7 @@ local function GatesOpen()
 	if M and not M.start then
 		M.start = Now()
 		M.mySpec = MySpec() -- dual spec may have been switched in the starting room
-		Timeline("Gates open")
+		Line({ k = "gates" })
 		-- ask for the scoreboard now, so it's there to tell the teams apart at the end
 		if RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
 	end
@@ -461,6 +570,10 @@ local function Finish(result)
 	table.sort(classes)
 	m.comp = table.concat(classes, "+")
 	A:Analyze(m)
+	-- the report lines as short text
+	local packed = {}
+	for i, l in ipairs(m.lines or {}) do packed[i] = Pack(l) end
+	m.lines, m.lastLine = packed, nil
 	-- trim live-only fields before saving
 	m.dmgRing, m.openCC, m.myCCOn, m.ccActive, m.pendingKicks, m.castStart, m.lastCast, m.enemyByGUID, m.teamSeen = nil, nil, nil, nil, nil, nil, nil, nil, nil
 	for _, e in ipairs(m.enemies) do e.unit, e.guid, e.firstHurt = nil, nil, nil end
@@ -494,15 +607,19 @@ local function OnCC(event, src, srcName, dst, dstName, spell)
 				for other, o in pairs(M.ccActive[dst]) do
 					if other ~= spell and not FromMe(o.src) and IsTeam(o.src) and o.expires - now > 1 then
 						M.cc.overlap = M.cc.overlap + 1
+						Warn(format("%s on %s overlapped %s's %s", spell, NameOnly(dstName) or "?", NameOnly(o.name) or "a teammate", other), now)
 						break
 					end
 				end
 				-- landed at a quarter of its duration (diminishing returns)
 				local s = ns.dr[dst] and ns.dr[dst][cc.cat]
-				if s and s.count == 3 and ns.drCategories[cc.cat] then M.cc.quarter = M.cc.quarter + 1 end
+				if s and s.count == 3 and ns.drCategories[cc.cat] then
+					M.cc.quarter = M.cc.quarter + 1
+					Warn(format("%s on %s at a quarter duration (diminishing returns)", spell, NameOnly(dstName) or "?"), now)
+				end
 				M.myCCOn[dst .. spell] = now
 			end
-			M.ccActive[dst][spell] = { src = src, t = now, expires = now + (cc.dur or 6) }
+			M.ccActive[dst][spell] = { src = src, name = srcName, t = now, expires = now + (cc.dur or 6) }
 		end
 	elseif event == "SPELL_AURA_REMOVED" or event == "SPELL_AURA_BROKEN" or event == "SPELL_AURA_BROKEN_SPELL" then
 		if dst == Me() and M.openCC[spell] then
@@ -523,6 +640,7 @@ local function OnCC(event, src, srcName, dst, dstName, spell)
 				-- broken within 3s by your own team's damage
 				if event ~= "SPELL_AURA_REMOVED" and now - mine < 3 and IsTeam(src) and IS.checkCC[spell] then
 					M.cc.broken = M.cc.broken + 1
+					Warn(format("%s on %s broken early by %s", spell, NameOnly(dstName) or "?", FromMe(src) and "you" or (NameOnly(srcName) or "your team")), now)
 				end
 			end
 		end
@@ -558,12 +676,13 @@ local function OnDamage(src, srcName, dst, dstName, spell, amount)
 	if IsTeam(dst) then Log({ k = "dmg", dst = dst, spell = spell or "Melee", src = srcName, a = amount }) end
 end
 
-local function OnCast(src, srcName, spell)
+local function OnCast(src, srcName, dst, dstName, spell)
 	local now = Now()
+	local line = CooldownLine(src, dst, dstName, spell, now)
 	-- your interrupts: resolved a moment later (landed / missed)
 	if FromMe(src) and IS.interrupt[spell] then
 		M.kicks.cast = M.kicks.cast + 1
-		M.pendingKicks[#M.pendingKicks + 1] = { t = now, spell = spell }
+		M.pendingKicks[#M.pendingKicks + 1] = { t = now, spell = spell, line = line }
 	end
 	-- trinkets
 	if ns.Trinket[spell] then
@@ -582,27 +701,33 @@ local function OnCast(src, srcName, spell)
 			local use = { t = Clock(now), cc = ccName or soft, left = left }
 			M.trinket.uses[#M.trinket.uses + 1] = use
 			M.lastTrinket = now
+			if line then line.res = ccName or soft end
 			if not ccName then
 				Note("trinket_early", soft and format("Trinketed %s (not a hard crowd control) at %s", soft, Fmt(Clock(now)))
 					or format("Used your trinket with no crowd control on you at %s", Fmt(Clock(now))), 3)
+				Warn(soft and format("Trinket on %s (not a hard crowd control)", soft) or "Trinket with no crowd control on you", now,
+					line, soft and (soft .. " (not a hard crowd control)") or "no crowd control on you")
 			elseif left and left < 1.5 then
 				Note("trinket_early", format("Trinketed %s with only %.1fs left at %s", ccName, left, Fmt(Clock(now))), 2)
+				Warn(format("Trinket with only %.1fs left on %s", left, ccName), now, line, format("%s with only %.1fs left", ccName, left))
 			end
-			Timeline("You trinketed " .. (ccName or soft or "nothing"))
 		elseif IsEnemy(src) then
 			local e = enemies[src]
 			if e then
 				e.trinkets = e.trinkets + 1
-				local hard = false
+				local hard, inCC, inP = false, nil, -1
 				for s, o in pairs(M.ccActive[src] or {}) do
 					local c = ns.CC[s]
-					if c and (ns.ccPriority[c.cat] or 0) >= 7 and o.expires - now > 1.5 then hard = true end
+					local p = c and (ns.ccPriority[c.cat] or 0) or 0
+					if c and p >= 7 and o.expires - now > 1.5 then hard = true end
+					if c and p > inP then inCC, inP = s, p end
 				end
 				if not hard then e.trinketEarly = e.trinketEarly + 1 end
-				Timeline(format("#%d %s trinketed", e.n, e.name))
+				if line then line.res = inCC or CCOn(e.unit) end
 			end
 		elseif IsTeam(src) then
 			Log({ k = "trinket", src = srcName, dst = src })
+			if line then line.res = CCOn(team[src]) end
 		end
 	end
 	-- your defensives
@@ -613,8 +738,8 @@ local function OnCast(src, srcName, spell)
 		M.defs.used[#M.defs.used + 1] = { spell = spell, t = Clock(now), hp = hp }
 		if hp > 0.7 and recent < 0.15 and not ccName then
 			Note("def_early", format("Used %s at %d%% health with little damage coming in (%s)", spell, floor(hp * 100 + 0.5), Fmt(Clock(now))), 2)
+			Warn(format("%s at %d%% health, little damage coming in", spell, floor(hp * 100 + 0.5)), now, line, "little damage coming in")
 		end
-		Timeline(format("You used %s at %d%%", spell, floor(hp * 100 + 0.5)))
 	end
 	-- defensives in general (death recaps / enemy facts)
 	if team[src] and ns.CD[(select(2, UnitClass(team[src])) or "") .. ":" .. spell] then
@@ -625,16 +750,18 @@ local function OnCast(src, srcName, spell)
 		if e and e.class and IS.enemyDef[e.class] and IS.enemyDef[e.class][spell] then
 			e.defUsed[spell] = true
 			if e.unit and HealthPct(e.unit) > 0.7 then e.defEarly = e.defEarly + 1 end
-			Timeline(format("#%d %s used %s", e.n, e.name, spell))
 		end
 	end
 end
 
 local function OnInterrupt(src, dst, extraSpell, extraSchool)
 	local now = Now()
+	-- anyone's interrupt: its line says what it stopped
+	local l = M.lastLine[src]
+	if l and now - (l.at or 0) < 2 and extraSpell then l.res = "interrupted " .. extraSpell end
 	if FromMe(src) then
 		-- resolve the oldest pending kick
-		local p = table.remove(M.pendingKicks, 1)
+		table.remove(M.pendingKicks, 1)
 		M.kicks.landed = M.kicks.landed + 1
 		if IS.heal[extraSpell or ""] then M.kicks.onHeal = M.kicks.onHeal + 1
 		elseif ns.CC[extraSpell or ""] then M.kicks.onCC = M.kicks.onCC + 1
@@ -645,7 +772,6 @@ local function OnInterrupt(src, dst, extraSpell, extraSchool)
 		end
 		local e = enemies[dst]
 		if e then e.interrupted = e.interrupted + 1 end
-		Timeline("You interrupted " .. (extraSpell or "a cast"))
 	end
 	if dst == Me() then
 		M.kicks.taken = M.kicks.taken + 1
@@ -655,12 +781,17 @@ local function OnInterrupt(src, dst, extraSpell, extraSchool)
 	end
 end
 
+local MISS_WORD = { DODGE = "dodged", PARRY = "parried", IMMUNE = "immune", MISS = "missed", BLOCK = "blocked",
+	DEFLECT = "deflected", EVADE = "evaded", RESIST = "resisted", REFLECT = "reflected", ABSORB = "absorbed" }
 local function OnMissed(src, dst, dstName, spell, missType)
 	if not FromMe(src) then return end
 	if IS.interrupt[spell] then
 		-- the kick was dodged / parried / hit an immunity: count it once, now
 		local p = table.remove(M.pendingKicks, 1)
-		if p then M.kicks.missed = M.kicks.missed + 1 end
+		if p then
+			M.kicks.missed = M.kicks.missed + 1
+			if p.line then p.line.warn, p.line.res = true, MISS_WORD[missType or ""] or "missed" end
+		end
 		return
 	end
 	if IS.snare[spell] then return end -- slows are never a mistake
@@ -670,7 +801,11 @@ local function OnMissed(src, dst, dstName, spell, missType)
 			M.cc.immune = M.cc.immune + 1; M.cc.wasted = M.cc.wasted + 1
 			M.cc.immuneSpells = M.cc.immuneSpells or {}
 			M.cc.immuneSpells[spell] = (M.cc.immuneSpells[spell] or 0) + 1
-		elseif missType == "REFLECT" then M.cc.reflected = M.cc.reflected + 1; M.cc.wasted = M.cc.wasted + 1 end
+			Warn(format("%s on %s: immune", spell, NameOnly(dstName) or "?"))
+		elseif missType == "REFLECT" then
+			M.cc.reflected = M.cc.reflected + 1; M.cc.wasted = M.cc.wasted + 1
+			Warn(format("%s on %s: reflected", spell, NameOnly(dstName) or "?"))
+		end
 	end
 end
 
@@ -696,9 +831,10 @@ local function OnDeath(dst, dstName)
 			end
 			e.unusedDef = #unused > 0
 		end
-		Timeline(format("%s died", dstName or "?"))
+		Line({ k = "death", who = NameOnly(dstName) or "?", class = d.class }, now)
 	else
 		d.class = select(2, UnitClass(team[dst] or "player"))
+		Line({ k = "death", who = NameOnly(dstName) or "?", class = d.class, me = dst == Me() }, now)
 		-- death recap: the 10 seconds before
 		local recap = { dmg = {}, cc = {}, cds = {}, total = 0, trinket = nil }
 		for _, l in ipairs(log) do
@@ -721,11 +857,16 @@ local function OnDeath(dst, dstName)
 			for _, spell in ipairs(IS.lifesaver[M.myClass or ""] or {}) do
 				if SpellReady(spell) then ready[#ready + 1] = spell end
 			end
-			if TrinketReady() then Note("died_trinket", "You died with your trinket ready", 3) end
-			if #ready > 0 then Note("died_def", "You died with " .. table.concat(ready, ", ") .. " ready", 3) end
+			if TrinketReady() then
+				Note("died_trinket", "You died with your trinket ready", 3)
+				Warn("Died with your trinket ready", now)
+			end
+			if #ready > 0 then
+				Note("died_def", "You died with " .. table.concat(ready, ", ") .. " ready", 3)
+				Warn("Died with " .. table.concat(ready, ", ") .. " ready", now)
+			end
 		end
 		d.recap = recap
-		Timeline(format("%s died", dstName or "?"))
 	end
 	M.deaths[#M.deaths + 1] = d
 end
@@ -741,17 +882,21 @@ ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, src, srcName, _, dst,
 		OnDamage(src, srcName, dst, dstName, nil, a1)
 	elseif event == "SPELL_DAMAGE" or event == "SPELL_PERIODIC_DAMAGE" or event == "RANGE_DAMAGE" then
 		OnDamage(src, srcName, dst, dstName, a2, a4)
-		if FromMe(src) and dstName == IS.grounding and IS.checkCC[a2 or ""] then M.cc.grounded = M.cc.grounded + 1; M.cc.wasted = M.cc.wasted + 1 end
+		if FromMe(src) and dstName == IS.grounding and IS.checkCC[a2 or ""] then
+			M.cc.grounded = M.cc.grounded + 1; M.cc.wasted = M.cc.wasted + 1
+			Warn(format("%s went into Grounding Totem", a2))
+		end
 	elseif event == "SPELL_HEAL" or event == "SPELL_PERIODIC_HEAL" then
 		local amount, over = a4 or 0, a5 or 0
 		if FromMe(src) then M.heal.done = M.heal.done + amount; M.heal.over = M.heal.over + over end
 		if dst == Me() then M.heal.received = M.heal.received + (amount - over) end
 	elseif event == "SPELL_CAST_SUCCESS" then
-		OnCast(src, srcName, a2)
+		OnCast(src, srcName, dst, dstName, a2)
 	elseif event == "SPELL_AURA_APPLIED" or event == "SPELL_AURA_REFRESH" or event == "SPELL_AURA_REMOVED"
 		or event == "SPELL_AURA_BROKEN" or event == "SPELL_AURA_BROKEN_SPELL" then
 		if FromMe(src) and dstName == IS.grounding and IS.checkCC[a2 or ""] and event == "SPELL_AURA_APPLIED" then
 			M.cc.grounded = M.cc.grounded + 1; M.cc.wasted = M.cc.wasted + 1
+			Warn(format("%s went into Grounding Totem", a2))
 		end
 		-- your kick silenced the target (talent / Spell Lock): it did something even with no cast to stop
 		if event == "SPELL_AURA_APPLIED" and FromMe(src) and IS.kickSilence[a2 or ""] and IsEnemy(dst) then
@@ -816,8 +961,10 @@ local function Tick()
 		local p = table.remove(M.pendingKicks, 1)
 		if p.silenced then
 			M.kicks.silenced = (M.kicks.silenced or 0) + 1
+			if p.line then p.line.res = "silenced" end
 		else
 			M.kicks.missed = M.kicks.missed + 1
+			if p.line then p.line.warn, p.line.res = true, "hit nothing (no cast)" end
 		end
 	end
 	if not M.start then return end
@@ -857,6 +1004,8 @@ local function Tick()
 					M.trinket.held[key] = true
 					Note("trinket_held", format("Sat in %s (%ds) with your trinket ready while %s was at %d%% (%s)",
 						ccName, floor(dur + 0.5), UnitName(u) or "a teammate", floor(HealthPct(u) * 100 + 0.5), Fmt(Clock(now))), 3)
+					Warn(format("Sat in %s (%ds) with trinket ready while %s was at %d%%",
+						ccName, floor(dur + 0.5), UnitName(u) or "a teammate", floor(HealthPct(u) * 100 + 0.5)), now)
 				end
 				break
 			end
