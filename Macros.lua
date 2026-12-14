@@ -15,6 +15,8 @@ local colors = ns.colors
 
 local MAX_LINE = 255
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+-- what the game shows on a button while its toggled spell is on (Prowl, Stealth, forms, auras)
+local TOGGLE_ON = "Interface\\Icons\\Spell_Nature_WispSplode"
 local SLOT_BARS = { -- what AllForOne calls bars 1-5, and the game's keybind for each button
 	{ prefix = "ActionButton", command = "ACTIONBUTTON", label = "Bar 1", paged = true },
 	{ prefix = "MultiBarBottomLeftButton", command = "MULTIACTIONBAR1BUTTON", label = "Bar 2" },
@@ -153,6 +155,17 @@ local function Info(v)
 	end
 end
 
+-- A toggled spell that is on right now: Prowl, Stealth, a form, a presence, an aura, an aspect.
+-- The game turns such a button's icon into the swirl and lights it; a spell that's only cast
+-- or queued (Heroic Strike...) or a buff that isn't a toggle (Barkskin...) doesn't count.
+local function ToggleOn(name)
+	for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms() or 0) do
+		local _, formName, isActive = GetShapeshiftFormInfo(i)
+		if formName == name then return isActive and true or false end
+	end
+	return (IsCurrentSpell and IsCurrentSpell(name) and UnitBuff("player", name)) and true or false
+end
+
 -- the macro's icon: the one you picked, else its #showtooltip / first spell or item (like the
 -- game's question-mark icon), else a question mark
 local function MacroIcon(m)
@@ -222,9 +235,10 @@ local function NewButton(name)
 	pushed:SetTexture(1, 1, 1, 0.25)
 	pushed:SetAllPoints(b)
 	b:SetPushedTexture(pushed)
+	-- lit while its spell is on / queued: same as the real bar buttons (ActionBars.lua)
 	b.active = b:CreateTexture(nil, "OVERLAY")
 	b.active:SetAllPoints(b)
-	b.active:SetTexture(1, 1, 1, 0.22)
+	b.active:SetTexture(colors.kick[1], colors.kick[2], colors.kick[3], 0.35)
 	b.active:Hide()
 	local top = CreateFrame("Frame", nil, b) -- text above the cooldown swirl
 	top:SetAllPoints(b)
@@ -293,14 +307,16 @@ local function UpdateLook(b)
 	local v, unit = Resolve(m.body)
 	local kind, name, icon, start, dur, count, enable
 	if v then kind, name, icon, start, dur, count, enable = Info(v) end
-	b.icon:SetTexture(m.icon or icon or QUESTION)
+	local on = kind == "spell" and ToggleOn(name)
+	-- an icon you picked stays (like the game's macros); the automatic one turns into the swirl
+	b.icon:SetTexture(m.icon or (on and TOGGLE_ON) or icon or QUESTION)
 	start, dur, enable = start or 0, dur or 0, enable or 1
 	if b.cdStart ~= start or b.cdDur ~= dur or b.cdEnable ~= enable then
 		b.cdStart, b.cdDur, b.cdEnable = start, dur, enable
 		CooldownFrame_SetTimer(b.cd, start, dur, enable)
 	end
-	-- lit like a normal button while the spell is active / queued (Prowl, Stealth, auto attack...)
-	if kind == "spell" and IsCurrentSpell and IsCurrentSpell(name) then b.active:Show() else b.active:Hide() end
+	-- lit like a normal button while the spell is on / queued (Prowl, Stealth, auto attack...)
+	if on or (kind == "spell" and IsCurrentSpell and IsCurrentSpell(name)) then b.active:Show() else b.active:Hide() end
 	local state = "normal"
 	if ns.db.usableColors ~= false then
 		local target = unit or "target"
