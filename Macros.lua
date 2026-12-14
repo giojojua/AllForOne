@@ -8,6 +8,7 @@
 --     Bar 1 works like normal macros: placed while in Cat Form / a stance, it belongs to that
 --     form's page; placed in caster form, to the normal page (and bar page 1-6 you're on).
 --   * on a key of its own.
+-- A macro can sit on as many buttons as you like, like normal macros.
 -- Kept per character. Changes apply right away, or right after combat.
 local _, ns = ...
 local colors = ns.colors
@@ -44,6 +45,18 @@ local function SlotInfo(slot)
 		local n = slot:match("^" .. bar.prefix .. "(%d+)$")
 		if n then return bar, tonumber(n) end
 	end
+end
+
+-- where a macro sits: a list of { slot, bonus (form page), page (bar page), pageName }
+-- (older saves kept one place on the macro itself: moved into the list)
+local function Places(m)
+	if m.slot then
+		m.places = m.places or {}
+		m.places[#m.places + 1] = { slot = m.slot, bonus = m.bonus, page = m.page, pageName = m.pageName }
+		m.slot, m.bonus, m.page, m.pageName = nil, nil, nil, nil
+	end
+	m.places = m.places or {}
+	return m.places
 end
 
 -- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)"
@@ -159,7 +172,7 @@ end
 -- One secure button per macro: hidden when the macro is only on a key, drawn on top of the
 -- bar slot when it's on a bar
 ----------------------------------------------------------------------
-local buttons = {}
+local runners, buttons = {}, {} -- one hidden button per macro (its own key); one per bar place
 local StartCarry, EndCarry -- dragging macros onto / off bars (further down)
 
 local function ShowTooltip(self)
@@ -179,9 +192,8 @@ local function ShowTooltip(self)
 	GameTooltip:Show()
 end
 
-local function GetButton(i)
-	if buttons[i] then return buttons[i] end
-	local b = CreateFrame("Button", "AFOExtraMacro" .. i, UIParent, "SecureActionButtonTemplate")
+local function NewButton(name)
+	local b = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
 	b:SetSize(36, 36)
 	b:RegisterForClicks("AnyUp")
 	b:SetAttribute("type", "macro")
@@ -220,11 +232,19 @@ local function GetButton(i)
 	b:SetScript("OnDragStart", function(self)
 		if InCombatLockdown() or not self.macro then return end
 		if GetCVar and GetCVar("lockActionBars") == "1" and not IsModifiedClick("PICKUPACTION") then return end
-		StartCarry(self.macro, true)
+		StartCarry(self.macro, self.place)
 	end)
 	b:SetScript("OnDragStop", function() EndCarry() end)
-	buttons[i] = b
 	return b
+end
+
+local function GetRunner(i)
+	runners[i] = runners[i] or NewButton("AFOExtraMacro" .. i)
+	return runners[i]
+end
+local function GetButton(k)
+	buttons[k] = buttons[k] or NewButton("AFOExtraMacroSlot" .. k)
+	return buttons[k]
 end
 
 -- the slot's own keybinds (read while our overrides are off, then remembered for the label)
@@ -263,7 +283,8 @@ local function UpdateLook(b)
 	end
 	local c = TINT[state]
 	b.icon:SetVertexColor(c[1], c[2], c[3])
-	local key = (m.key and m.key ~= "" and m.key) or (m.slot and slotKeys[m.slot] and slotKeys[m.slot][1])
+	local slot = b.place and b.place.slot
+	local key = (slot and slotKeys[slot] and slotKeys[slot][1]) or (m.key ~= "" and m.key) or nil
 	b.hotkey:SetText(ShortKey(key))
 	if state == "range" then b.hotkey:SetTextColor(1, 0.3, 0.3) else b.hotkey:SetTextColor(1, 1, 1) end
 	if b.labelFor ~= m.name then
@@ -298,15 +319,18 @@ local bindGuard = 0
 local function ApplyBindings()
 	bindGuard = GetTime()
 	ClearOverrideBindings(bindOwner)
-	for i, m in ipairs(List()) do
-		local name = "AFOExtraMacro" .. i
-		local bar = SlotInfo(m.slot)
+	-- bars 2-5: the slot's keys run the macro button on that slot (bar 1 has its binders)
+	for _, b in ipairs(buttons) do
+		local bar = b.place and SlotInfo(b.place.slot)
 		if bar and not bar.paged then
-			for _, key in ipairs(SlotKeys(m.slot)) do
-				SetOverrideBindingClick(bindOwner, true, key, name, "LeftButton")
+			for _, key in ipairs(SlotKeys(b.place.slot)) do
+				SetOverrideBindingClick(bindOwner, true, key, b:GetName(), "LeftButton")
 			end
 		end
-		if m.key and m.key ~= "" then SetOverrideBindingClick(bindOwner, true, m.key, name, "LeftButton") end
+	end
+	-- a macro's own key
+	for i, m in ipairs(List()) do
+		if m.key and m.key ~= "" then SetOverrideBindingClick(bindOwner, true, m.key, "AFOExtraMacro" .. i, "LeftButton") end
 	end
 end
 
@@ -345,7 +369,7 @@ end
 
 local function PlacePaged(b, m, n)
 	local normal = _G["ActionButton" .. n]
-	local anchor = (m.bonus and _G["BonusActionButton" .. n]) or normal
+	local anchor = (m.bonus and _G["BonusActionButton" .. n]) or normal -- m = the place
 	b:SetParent(normal:GetParent())
 	b:SetAllPoints(anchor)
 	b:SetFrameStrata(anchor:GetFrameStrata())
@@ -385,17 +409,31 @@ end
 
 local function ApplyAll()
 	local list = List()
+	-- hidden runners: a macro's own key
 	for i, m in ipairs(list) do
-		local b = GetButton(i)
-		b.macro = m
-		b.labelFor = nil
-		b:SetAttribute("macrotext", m.body or "")
-		Place(b, m)
-		b.cdStart = nil
+		local r = GetRunner(i)
+		r.macro = m
+		r:SetAttribute("macrotext", m.body or "")
+		Place(r, nil)
 	end
-	for i = #list + 1, #buttons do
-		local b = buttons[i]
-		b.macro = nil
+	for i = #list + 1, #runners do
+		runners[i].macro = nil
+		runners[i]:SetAttribute("macrotext", "")
+	end
+	-- one button for every bar place of every macro
+	local k = 0
+	for _, m in ipairs(list) do
+		for _, place in ipairs(Places(m)) do
+			k = k + 1
+			local b = GetButton(k)
+			b.macro, b.place, b.labelFor, b.cdStart = m, place, nil, nil
+			b:SetAttribute("macrotext", m.body or "")
+			Place(b, place)
+		end
+	end
+	for j = k + 1, #buttons do
+		local b = buttons[j]
+		b.macro, b.place = nil, nil
 		b:SetAttribute("macrotext", "")
 		Place(b, nil)
 	end
@@ -499,28 +537,43 @@ local function UpdateCounter()
 end
 
 -- put a macro on a bar button (bar 1: on the page showing now: form / stance page, or bar page 1-6)
-local function PlaceOn(m, slotName, paged)
+local function PlaceOn(m, slotName, paged, moving)
 	if not m or not slotName then return end
-	m.slot, m.bonus, m.page, m.pageName = slotName, nil, nil, nil
+	local place = { slot = slotName }
 	if paged then
 		local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
 		if offset > 0 then
-			m.bonus = offset
+			place.bonus = offset
 			local form = GetShapeshiftForm and GetShapeshiftForm() or 0
 			if form > 0 and GetShapeshiftFormInfo then
 				local _, formName = GetShapeshiftFormInfo(form)
-				m.pageName = formName
+				place.pageName = formName
 			end
 		else
-			m.page = GetActionBarPage and GetActionBarPage() or 1
+			place.page = GetActionBarPage and GetActionBarPage() or 1
 		end
 	end
+	-- whatever sat on that button before (another macro, or this one) makes room;
+	-- a macro dragged from another button leaves that one
 	for _, other in ipairs(List()) do
-		if other ~= m and SamePlace(other, m) then other.slot, other.bonus, other.page, other.pageName = nil, nil, nil, nil end
+		local places = Places(other)
+		for i = #places, 1, -1 do
+			if SamePlace(places[i], place) or places[i] == moving then table.remove(places, i) end
+		end
 	end
+	local places = Places(m)
+	places[#places + 1] = place
 	Apply()
 	Refresh()
-	Status("On " .. SlotLabel(m) .. ". Its keybind now runs this macro" .. (paged and " while that page shows." or "."))
+	Status("On " .. SlotLabel(place) .. ". Its keybind now runs this macro" .. (paged and " while that page shows." or ".") ..
+		(#places > 1 and (" It's on " .. #places .. " buttons now.") or ""))
+end
+
+local function RemovePlace(m, place)
+	local places = Places(m)
+	for i = #places, 1, -1 do
+		if places[i] == place then table.remove(places, i) end
+	end
 end
 
 -- which bar button is under the mouse (also empty, hidden ones)
@@ -557,7 +610,7 @@ carry:SetScript("OnUpdate", function(self)
 	self:ClearAllPoints()
 	self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
 end)
-local carrying, carryFromBar
+local carrying, carryFromBar -- the macro, and the place it was dragged from (if from a bar)
 StartCarry = function(m, fromBar)
 	if not m then return end
 	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
@@ -574,12 +627,12 @@ EndCarry = function()
 	if InCombatLockdown() then Status("Macros can't be moved in combat.", true) return end
 	local slot, paged = SlotAtCursor()
 	if slot then
-		PlaceOn(m, slot, paged)
+		PlaceOn(m, slot, paged, fromBar)
 	elseif fromBar then
-		m.slot, m.bonus, m.page, m.pageName = nil, nil, nil, nil
+		RemovePlace(m, fromBar)
 		Apply()
 		Refresh()
-		Status("Taken off the bar.")
+		Status("Taken off that button.")
 	else
 		Status("")
 	end
@@ -633,10 +686,10 @@ local function StartPicking()
 	local here = { bonus = offset > 0 and offset or nil, page = offset > 0 and nil or (GetActionBarPage and GetActionBarPage() or 1) }
 	local taken = {}
 	for _, other in ipairs(List()) do
-		if other.slot then
-			local bar = SlotInfo(other.slot)
-			if not (bar and bar.paged) or (other.bonus == here.bonus and (other.page or 1) == (here.page or 1)) then
-				taken[other.slot] = true
+		for _, place in ipairs(Places(other)) do
+			local bar = SlotInfo(place.slot)
+			if not (bar and bar.paged) or (place.bonus == here.bonus and (place.page or 1) == (here.page or 1)) then
+				taken[place.slot] = true
 			end
 		end
 	end
@@ -941,17 +994,18 @@ local function BuildWindow()
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip:AddLine("Click, then click a bar button", 1, 1, 1)
 		GameTooltip:AddLine("Or drag the icon (or the macro in the list) onto a bar button", 0.7, 0.7, 0.7)
+		GameTooltip:AddLine("A macro can be on as many buttons as you like", 0.7, 0.7, 0.7)
 		GameTooltip:Show()
 	end)
 	win.place:SetScript("OnLeave", function(self) self.text:SetTextColor(1, 1, 1); GameTooltip:Hide() end)
 	win.place:SetPoint("TOPLEFT", win.where, "BOTTOMLEFT", 0, -10)
-	win.unplace = Button(win, "TAKE OFF BAR", bw, function()
+	win.unplace = Button(win, "TAKE OFF BARS", bw, function()
 		local m = Current()
-		if not m or not m.slot then return end
-		m.slot, m.bonus, m.page, m.pageName = nil, nil, nil, nil
+		if not m or #Places(m) == 0 then return end
+		m.places = {}
 		Apply()
 		Refresh()
-		Status("Taken off the bar. The slot shows what it had before.")
+		Status("Taken off every button. The buttons show what they had before. (To take it off one button, drag it off.)")
 	end)
 	win.unplace:SetPoint("LEFT", win.place, "RIGHT", 8, 0)
 	win.bind = Button(win, "SET A KEY", bw, StartCapture)
@@ -988,7 +1042,12 @@ Refresh = function()
 			row.icon:SetTexture(MacroIcon(m))
 			FitText(row.name, m.name ~= "" and m.name or "(no name)", LISTW - ROWH - 14)
 			local where = {}
-			if m.slot then where[#where + 1] = SlotLabel(m) or m.slot end
+			local places = Places(m)
+			if #places == 1 then
+				where[#where + 1] = SlotLabel(places[1]) or places[1].slot
+			elseif #places > 1 then
+				where[#where + 1] = #places .. " buttons"
+			end
 			if m.key then where[#where + 1] = "key " .. m.key end
 			FitText(row.where, #where > 0 and table.concat(where, " · ") or "not placed yet", LISTW - ROWH - 14)
 			if i == selected then
@@ -1019,7 +1078,9 @@ Refresh = function()
 	if switched or not win.body:HasFocus() then win.body:SetText(m.body or "") end
 	UpdateCounter()
 	local where = {}
-	where[#where + 1] = m.slot and ("On " .. (SlotLabel(m) or m.slot)) or "Not on a bar"
+	local labels = {}
+	for _, place in ipairs(Places(m)) do labels[#labels + 1] = SlotLabel(place) or place.slot end
+	where[#where + 1] = #labels > 0 and ("On " .. table.concat(labels, ", ")) or "Not on a bar"
 	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
 	win.where:SetText(table.concat(where, "  ·  "))
 end
