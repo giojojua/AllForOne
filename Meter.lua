@@ -271,15 +271,17 @@ ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, srcGUID, srcName, src
 
 	if event == "SWING_DAMAGE" or event == "SPELL_DAMAGE" or event == "SPELL_PERIODIC_DAMAGE"
 		or event == "RANGE_DAMAGE" or event == "DAMAGE_SHIELD" then
-		local spell, amount, overkill, crit
+		local spell, amount, crit
 		if event == "SWING_DAMAGE" then
-			local a, o, _, _, _, _, c = ...
-			spell, amount, overkill, crit = MELEE or "Melee", a, o, c
+			local a, _, _, _, _, _, c = ...
+			spell, amount, crit = MELEE or "Melee", a, c
 		else
-			local _, name, _, a, o, _, _, _, _, c = ...
-			spell, amount, overkill, crit = name or "?", a, o, c
+			local _, name, _, a, _, _, _, _, _, c = ...
+			spell, amount, crit = name or "?", a, c
 		end
-		local real = (amount or 0) - ((overkill and overkill > 0) and overkill or 0)
+		-- the whole hit, like Recount. Overkill isn't taken off: the server reports a training
+		-- dummy's hits as nearly all overkill (it never really loses health), which left ~1 a hit
+		local real = amount or 0
 		if not who and not victim and srcName then
 			stats.skipped = stats.skipped + 1
 			stats.lastSkip = format("%s from %s (flags 0x%X)", event, srcName, srcFlags or 0)
