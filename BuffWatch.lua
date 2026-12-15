@@ -1,7 +1,8 @@
 -- AllForOne: missing-buff tracker, right of the action bars
 -- Pick buffs in the window (/afo buffs). Each tracked buff shows its icon; when it's
 -- missing the icon turns grey with a red edge and a red "!" so you see it before the gates open.
--- Saved per character in AllForOneDB.buffWatch.chars["Name-Realm"]: lower-case name -> { name, icon }
+-- Saved per character in AllForOneDB.buffWatch.chars["Name-Realm"]: lower-case name -> { name, icon, order }
+-- order = place in your list (drag rows in the window); the icons follow it.
 local _, ns = ...
 local colors = ns.colors
 
@@ -86,9 +87,54 @@ end
 
 local Update, Refresh, AddWeapon -- set below
 
+-- Your order. Buffs from before there was an order keep the old one (by name), after the ones
+-- that already have a place.
+local function EnsureOrder(list)
+	local missing, top = {}, 0
+	for _, e in pairs(list) do
+		if e.order then top = math.max(top, e.order) else missing[#missing + 1] = e end
+	end
+	if #missing == 0 then return end
+	table.sort(missing, function(a, b) return a.name < b.name end)
+	for i, e in ipairs(missing) do e.order = top + i end
+end
+
+-- tracked buffs in your order
+local function Ordered()
+	local list = List()
+	EnsureOrder(list)
+	local out = {}
+	for _, e in pairs(list) do out[#out + 1] = e end
+	table.sort(out, function(a, b) return a.order < b.order end)
+	return out
+end
+
+-- the next place at the bottom of the list
+local function NextOrder(list)
+	EnsureOrder(list)
+	local top = 0
+	for _, e in pairs(list) do top = math.max(top, e.order or 0) end
+	return top + 1
+end
+
+-- put a tracked buff at a new place (1 = first) and renumber the list
+local function MoveBuff(e, to)
+	local out = Ordered()
+	for i, x in ipairs(out) do if x == e then table.remove(out, i) break end end
+	to = math.max(1, math.min(to, #out + 1))
+	table.insert(out, to, e)
+	for i, x in ipairs(out) do x.order = i end
+end
+
 local function AddBuff(name, icon)
 	if not name or name == "" then return end
-	List()[strlower(name)] = { name = name, icon = icon }
+	local list = List()
+	local key = strlower(name)
+	if list[key] then
+		list[key].icon = list[key].icon or icon -- already tracked: keep its place
+	else
+		list[key] = { name = name, icon = icon, order = NextOrder(list) } -- new ones go to the bottom
+	end
 	if Update then Update() end
 	if Refresh then Refresh() end
 end
@@ -97,7 +143,9 @@ end
 AddWeapon = function(key)
 	local w = WEAPON[key]
 	if not w then return end
-	List()[key] = { name = w.label, key = key, icon = GetInventoryItemTexture("player", w.slot) }
+	local list = List()
+	local order = list[key] and list[key].order or NextOrder(list)
+	list[key] = { name = w.label, key = key, icon = GetInventoryItemTexture("player", w.slot), order = order }
 	if Update then Update() end
 	if Refresh then Refresh() end
 end
@@ -244,12 +292,11 @@ end
 
 Update = function()
 	if not holder then return end
-	local list = {}
+	local list
 	if ns.testing then
 		list = ns.fakeBuffWatch or {}
 	else
-		for _, e in pairs(List()) do list[#list + 1] = e end
-		table.sort(list, function(a, b) return a.name < b.name end)
+		list = Ordered() -- your order (first = bottom row, left)
 	end
 	local have = ns.testing and (ns.fakeBuffHave or {}) or CurrentBuffs()
 	local now = GetTime()
@@ -328,13 +375,76 @@ end
 
 local pools = { tracked = {}, suggest = {}, weapons = {}, buffs = {} }
 
-local function Fill(pool, entries, y, actionLabel, onAction, emptyText)
+-- Drag a tracked row up or down to set the order (a line shows where it will go)
+local dragging, dropLine, dragWatch
+local function GapAtCursor()
+	local _, cy = GetCursorPosition()
+	cy = cy / panel:GetEffectiveScale()
+	local rows = pools.tracked
+	for i = 1, panel.trackedCount or 0 do
+		local r = rows[i]
+		local top, bottom = r:GetTop(), r:GetBottom()
+		if top and bottom and cy > (top + bottom) / 2 then return i end
+	end
+	return (panel.trackedCount or 0) + 1
+end
+local function ShowDropLine()
+	local gap = GapAtCursor()
+	local rows, n = pools.tracked, panel.trackedCount or 0
+	dropLine:ClearAllPoints()
+	if gap <= n then
+		dropLine:SetPoint("BOTTOMLEFT", rows[gap], "TOPLEFT", 0, 1)
+		dropLine:SetPoint("BOTTOMRIGHT", rows[gap], "TOPRIGHT", 0, 1)
+	else
+		dropLine:SetPoint("TOPLEFT", rows[n], "BOTTOMLEFT", 0, -1)
+		dropLine:SetPoint("TOPRIGHT", rows[n], "BOTTOMRIGHT", 0, -1)
+	end
+	dropLine:Show()
+end
+local function StartDrag(r)
+	if not r.entry then return end
+	dragging = r
+	r:SetAlpha(0.4)
+	dragWatch:Show()
+end
+local function StopDrag()
+	if not dragging then return end
+	local r = dragging
+	dragging = nil
+	r:SetAlpha(1)
+	dragWatch:Hide()
+	dropLine:Hide()
+	local gap = GapAtCursor()
+	-- dropping it below itself: the gap after it counts one less once it's taken out
+	local to = (gap > r.index) and (gap - 1) or gap
+	if to ~= r.index then
+		MoveBuff(r.entry, to)
+		if Update then Update() end
+	end
+	Refresh()
+end
+
+local function Fill(pool, entries, y, actionLabel, onAction, emptyText, draggable)
 	for i, e in ipairs(entries) do
 		local r = pool[i]
 		if not r then
 			r = Row(panel)
 			pool[i] = r
+			if draggable then
+				r:EnableMouse(true)
+				r:RegisterForDrag("LeftButton")
+				r:SetScript("OnDragStart", StartDrag)
+				r:SetScript("OnDragStop", StopDrag)
+				r:SetScript("OnEnter", function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					GameTooltip:AddLine(self.entry and self.entry.name or "")
+					GameTooltip:AddLine("Drag up or down to change its place in the tracker.", 0.75, 0.75, 0.75, true)
+					GameTooltip:Show()
+				end)
+				r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			end
 		end
+		r.entry, r.index = e, i
 		r:ClearAllPoints()
 		r:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -y)
 		r.icon:Set(e.icon or QUESTION)
@@ -363,9 +473,9 @@ Refresh = function()
 	if not panel or not panel:IsShown() then return end
 	local list = List()
 
-	local tracked = {}
-	for _, e in pairs(list) do tracked[#tracked + 1] = e end
-	table.sort(tracked, function(a, b) return a.name < b.name end)
+	-- tracked, in your order
+	local tracked = Ordered()
+	panel.trackedCount, panel.trackedRows = #tracked, pools.tracked
 
 	local _, class = UnitClass("player")
 	local sug = {}
@@ -389,7 +499,7 @@ Refresh = function()
 	local y = 96
 	panel.hTracked:SetPoint("TOPLEFT", PAD, -y); y = y + 20
 	y = Fill(pools.tracked, tracked, y, "×", function(e) RemoveBuff(e.key or e.name) end,
-		"Nothing yet. Add a buff below or type its name above.") + 10
+		"Nothing yet. Add a buff below or type its name above.", true) + 10
 	panel.hSuggest:SetPoint("TOPLEFT", PAD, -y); y = y + 20
 	y = Fill(pools.suggest, sug, y, "+", function(e) AddBuff(e.name, e.icon) end,
 		"No more suggestions for your class.") + 10
@@ -464,7 +574,15 @@ local function CreatePanel()
 	local add = Button(panel, "ADD", 60, 26, Submit)
 	add:SetPoint("LEFT", box, "RIGHT", 10, 0)
 
-	panel.hTracked = Header(panel, "TRACKED")
+	panel.hTracked = Header(panel, "TRACKED · DRAG TO ORDER (TOP = FIRST ICON)")
+	dropLine = panel:CreateTexture(nil, "OVERLAY")
+	dropLine:SetTexture(1, 1, 1, 0.9)
+	dropLine:SetHeight(2)
+	dropLine:Hide()
+	dragWatch = CreateFrame("Frame", nil, panel)
+	dragWatch:Hide()
+	dragWatch:SetScript("OnUpdate", function() if dragging then ShowDropLine() end end)
+	panel:HookScript("OnHide", function() if dragging then dragging:SetAlpha(1); dragging = nil end dropLine:Hide(); dragWatch:Hide() end)
 	panel.hSuggest = Header(panel, "SUGGESTED FOR YOUR CLASS")
 	panel.hBuffs = Header(panel, "YOUR BUFFS RIGHT NOW")
 	panel.hWeapons = Header(panel, "WEAPON ENCHANTS (SPELLSTONE, POISONS, OILS...)")
