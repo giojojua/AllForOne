@@ -196,29 +196,37 @@ function ns:ShowLoC(icon, cat, duration, expires)
 end
 
 ----------------------------------------------------------------------
--- Procs: glowing icons left and right of your character
+-- Procs: glowing icons around your character
 ----------------------------------------------------------------------
 local procSlots, procHolder = {}, nil
 
--- Where proc i goes: left / right of your character in pairs. The first four as always (two rows
--- next to you), then a column further out on each side, then more rows below: no limit.
-local function SlotPos(i)
-	local side = (i % 2 == 1) and -1 or 1
-	local pair = math.ceil(i / 2)
-	local col, row
-	if pair <= 4 then
-		col, row = math.floor((pair - 1) / 2), (pair - 1) % 2
-	else
-		col, row = (pair - 5) % 2, 2 + math.floor((pair - 5) / 2)
+-- Where a proc goes: the place you picked for it in /afo procs.
+--   left / right: a column next to your character (247px out), the first at the top, more go down
+--   top: a row above your character, centered on how many are in it (4 per row, more rows go up),
+--        below the loss-of-control icon
+-- k = its number within that place (your order), n = how many are up there. No limit.
+local TOP_ROW, TOP_Y, TOP_GAP = 4, 136, 150
+local function SlotPos(place, k, n)
+	if place == "left" or place == "right" then
+		return ((place == "left") and -1 or 1) * 247, 16 - (k - 1) * 100
 	end
-	return side * (247 + col * 150), 16 - row * 100
+	local row, col = math.floor((k - 1) / TOP_ROW), (k - 1) % TOP_ROW
+	local inRow = math.min(TOP_ROW, n - row * TOP_ROW)
+	return (col - (inRow - 1) / 2) * TOP_GAP, TOP_Y + row * 100
+end
+
+local function PlaceSlot(s, place, k, n)
+	local key = place .. k .. ":" .. n
+	if s.at == key then return end
+	s.at = key
+	local x, y = SlotPos(place, k, n)
+	s:ClearAllPoints()
+	s:SetPoint("CENTER", procHolder, "CENTER", x, y + 20)
 end
 
 local function MakeSlot(i)
-	local x, y = SlotPos(i)
 	local s = CreateFrame("Frame", nil, procHolder)
 	s:SetSize(134, 76)
-	s:SetPoint("CENTER", procHolder, "CENTER", x, y + 20)
 	s.icon = ns:CreateIcon(s, 56, 16)
 	s.icon:SetPoint("TOP")
 	s.icon:SetBorder(colors.kick[1], colors.kick[2], colors.kick[3])
@@ -247,13 +255,28 @@ local function CreateProcs()
 	for i = 1, 4 do MakeSlot(i) end
 end
 
--- every tracked proc that's up gets a slot (more are made as needed)
+-- every tracked proc that's up gets a slot (more are made as needed), in the place you picked;
+-- one you didn't pick a place for (test mode) fills left, right (two each), then top
 function ns:ShowProcs(list)
 	if not procHolder then return end
 	for i = #procSlots + 1, #list do MakeSlot(i) end
+	local count, place = { left = 0, right = 0, top = 0 }, {}
+	for i, p in ipairs(list) do
+		local at = ns.ProcPlace and ns:ProcPlace(p.name)
+		if not at then
+			if count.left <= count.right and count.left < 2 then at = "left"
+			elseif count.right < 2 then at = "right" else at = "top" end
+		end
+		place[i] = at
+		count[at] = count[at] + 1
+	end
+	local k = { left = 0, right = 0, top = 0 }
 	for i, s in ipairs(procSlots) do
 		local p = list[i]
 		if p then
+			local at = place[i]
+			k[at] = k[at] + 1
+			PlaceSlot(s, at, k[at], count[at])
 			s.icon:Set(p.icon, p.count, p.dur, p.expires)
 			s.label:SetText(strupper(p.name))
 			s:Show()
