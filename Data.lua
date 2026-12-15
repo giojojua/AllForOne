@@ -445,6 +445,26 @@ ns.SPEC_ALIAS = { ["Feral Combat"] = "Feral" }
 function ns:SpecName(tree)
 	return tree and (ns.SPEC_ALIAS[tree] or tree)
 end
+
+-- Dual spec: the talent group someone is playing right now. Always pass it to the talent API:
+-- for an inspected player the game reads group 1 (primary) unless told otherwise, so a
+-- paladin with Ret as primary and Holy as secondary, playing Holy, came out Retribution.
+function ns:TalentGroup(inspect)
+	return (GetActiveTalentGroup and GetActiveTalentGroup(inspect and true or false, false)) or 1
+end
+
+-- The talent tree with the most points in that active group (inspect = the inspected player).
+-- nil when no points are there (talents not loaded yet).
+function ns:TopTree(inspect)
+	inspect = inspect and true or false
+	local group = ns:TalentGroup(inspect)
+	local best, bestPts = nil, 0
+	for i = 1, (GetNumTalentTabs(inspect, false) or 0) do
+		local name, _, pts = GetTalentTabInfo(i, inspect, false, group)
+		if name and pts and pts > bestPts then best, bestPts = name, pts end
+	end
+	return best, bestPts
+end
 ns.Shares = {}          -- spell name -> names of every spell on that shared cooldown
 ns.classCooldowns = {}  -- class -> ordered list of cooldown records
 
