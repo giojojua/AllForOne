@@ -247,6 +247,14 @@ end
 ----------------------------------------------------------------------
 -- Scan your auras
 ----------------------------------------------------------------------
+-- Proc order: your order in /afo procs (drag rows there; top = first slot), so a proc always
+-- keeps its place relative to the others
+local function OrderProcs(procs)
+	for i, p in ipairs(procs) do p.rank = (ns.ProcRank and ns:ProcRank(p.name)) or (1000 + i) end
+	return ns:Sort(procs, function(a, b) return a.rank < b.rank end)
+end
+ns.OrderProcs = OrderProcs
+
 local function ScanPlayer()
 	if ns.testing then return end
 	-- worst crowd control on you
@@ -274,7 +282,7 @@ local function ScanPlayer()
 			if ns.RememberProcIcon then ns:RememberProcIcon(name, icon) end
 		end
 	end
-	ns:ShowProcs(procs)
+	ns:ShowProcs(OrderProcs(procs))
 end
 ns.ScanPlayer = ScanPlayer
 
