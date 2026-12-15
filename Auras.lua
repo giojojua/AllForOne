@@ -198,39 +198,59 @@ end
 ----------------------------------------------------------------------
 -- Procs: glowing icons left and right of your character
 ----------------------------------------------------------------------
-local procSlots = {}
-local SLOT_POS = { { -247, 16 }, { 247, 16 }, { -247, -84 }, { 247, -84 } }
+local procSlots, procHolder = {}, nil
+
+-- Where proc i goes: left / right of your character in pairs. The first four as always (two rows
+-- next to you), then a column further out on each side, then more rows below: no limit.
+local function SlotPos(i)
+	local side = (i % 2 == 1) and -1 or 1
+	local pair = math.ceil(i / 2)
+	local col, row
+	if pair <= 4 then
+		col, row = math.floor((pair - 1) / 2), (pair - 1) % 2
+	else
+		col, row = (pair - 5) % 2, 2 + math.floor((pair - 5) / 2)
+	end
+	return side * (247 + col * 150), 16 - row * 100
+end
+
+local function MakeSlot(i)
+	local x, y = SlotPos(i)
+	local s = CreateFrame("Frame", nil, procHolder)
+	s:SetSize(134, 76)
+	s:SetPoint("CENTER", procHolder, "CENTER", x, y + 20)
+	s.icon = ns:CreateIcon(s, 56, 16)
+	s.icon:SetPoint("TOP")
+	s.icon:SetBorder(colors.kick[1], colors.kick[2], colors.kick[3])
+	s.glow = s:CreateTexture(nil, "BACKGROUND")
+	s.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+	s.glow:SetBlendMode("ADD")
+	s.glow:SetVertexColor(colors.kick[1], colors.kick[2], colors.kick[3], 0.8)
+	s.glow:SetPoint("CENTER", s.icon, "CENTER")
+	s.glow:SetSize(104, 104)
+	s.label = ns:CreateText(s, 12, true, "CENTER")
+	s.label:SetPoint("TOP", s.icon, "BOTTOM", 0, -6)
+	s.label:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3])
+	s.icon.count:ClearAllPoints()
+	s.icon.count:SetPoint("BOTTOMRIGHT", 3, -4)
+	ns:Font(s.icon.count, 18, true)
+	s:Hide()
+	procSlots[i] = s
+	return s
+end
 
 local function CreateProcs()
 	-- one holder spanning both sides of the character, so procs move/scale as a pair
-	local holder = CreateFrame("Frame", nil, ns.root)
-	holder:SetSize(630, 250)
-	ns:Mover("procs", "PROC ALERTS", holder, "CENTER", "CENTER", 0, -30)
-	for i, pos in ipairs(SLOT_POS) do
-		local s = CreateFrame("Frame", nil, holder)
-		s:SetSize(134, 76)
-		s:SetPoint("CENTER", holder, "CENTER", pos[1], pos[2] + 20)
-		s.icon = ns:CreateIcon(s, 56, 16)
-		s.icon:SetPoint("TOP")
-		s.icon:SetBorder(colors.kick[1], colors.kick[2], colors.kick[3])
-		s.glow = s:CreateTexture(nil, "BACKGROUND")
-		s.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-		s.glow:SetBlendMode("ADD")
-		s.glow:SetVertexColor(colors.kick[1], colors.kick[2], colors.kick[3], 0.8)
-		s.glow:SetPoint("CENTER", s.icon, "CENTER")
-		s.glow:SetSize(104, 104)
-		s.label = ns:CreateText(s, 12, true, "CENTER")
-		s.label:SetPoint("TOP", s.icon, "BOTTOM", 0, -6)
-		s.label:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3])
-		s.icon.count:ClearAllPoints()
-		s.icon.count:SetPoint("BOTTOMRIGHT", 3, -4)
-		ns:Font(s.icon.count, 18, true)
-		s:Hide()
-		procSlots[i] = s
-	end
+	procHolder = CreateFrame("Frame", nil, ns.root)
+	procHolder:SetSize(630, 250)
+	ns:Mover("procs", "PROC ALERTS", procHolder, "CENTER", "CENTER", 0, -30)
+	for i = 1, 4 do MakeSlot(i) end
 end
 
+-- every tracked proc that's up gets a slot (more are made as needed)
 function ns:ShowProcs(list)
+	if not procHolder then return end
+	for i = #procSlots + 1, #list do MakeSlot(i) end
 	for i, s in ipairs(procSlots) do
 		local p = list[i]
 		if p then

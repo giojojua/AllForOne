@@ -143,7 +143,7 @@ Right of the action bars. Type `/afo buffs` (or **CHOOSE BUFFS** in `/afo`) to p
 ### Choose which procs to show
 Procs appear as glowing icons next to your character. Nothing is tracked until you pick it: type `/afo procs` to open the proc window.
 
-**Order:** the icons follow your list in the proc window: **drag a tracked proc up or down** to set its place (top = first slot next to your character), so a form or stance you track always keeps the same place. New procs go to the bottom. A list from before this starts with forms and stances on top (your stance bar's order), then the rest by name.
+**No limit:** every tracked proc that's up gets a slot — the first four left and right of your character as before, then a column further out on each side, then more rows below. **Order:** the icons follow your list in the proc window: **drag a tracked proc up or down** to set its place (top = first slot next to your character), so a form or stance you track always keeps the same place. New procs go to the bottom. A list from before this starts with forms and stances on top (your stance bar's order), then the rest by name.
 - **Add box:** type a buff name or spell ID and press Enter.
 - **Tracked:** your list, with × to remove.
 - **Suggested for your class:** common procs for your class, + to add.
