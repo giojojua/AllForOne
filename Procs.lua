@@ -1,7 +1,8 @@
 -- AllForOne: which procs to show, and the /afo procs window
 -- Nothing is tracked by default. Add procs in the window (or with /afo procs add ...).
--- Saved per character in AllForOneDB.procs.chars["Name-Realm"]: lower-case name -> { name, icon, order }
--- order = place in your list (drag rows in the window); the icons next to you follow it.
+-- Saved per character in AllForOneDB.procs.chars["Name-Realm"]: lower-case name -> { name, icon, order, place }
+-- order = place in your list (drag rows in the window); place = "left" / "top" / "right" of your
+-- character (picked per proc in the window). Within a place the icons follow your order.
 local _, ns = ...
 local colors = ns.colors
 
@@ -107,6 +108,18 @@ local function EnsureOrder(list)
 	for i, e in ipairs(missing) do e.order = top + i end
 end
 
+-- Where a proc without a place goes: left, then right (two each, like before you could pick),
+-- then top. A list from before places fills in your order: 1 left, 2 right, 3 left, 4 right, rest top.
+local function NewPlace(list)
+	local left, right = 0, 0
+	for _, e in pairs(list) do
+		if e.place == "left" then left = left + 1 elseif e.place == "right" then right = right + 1 end
+	end
+	if left <= right and left < 2 then return "left" end
+	if right < 2 then return "right" end
+	return "top"
+end
+
 -- tracked procs in your order
 local function Ordered()
 	local list = List()
@@ -114,7 +127,17 @@ local function Ordered()
 	local out = {}
 	for _, e in pairs(list) do out[#out + 1] = e end
 	table.sort(out, function(a, b) return a.order < b.order end)
+	for _, e in ipairs(out) do
+		if e.place ~= "left" and e.place ~= "right" and e.place ~= "top" then e.place = NewPlace(list) end
+	end
 	return out
+end
+
+-- where a tracked proc shows: "left", "top" or "right" of your character (nil if not tracked)
+function ns:ProcPlace(name)
+	local e = name and List()[strlower(name)]
+	if e and not e.place then Ordered() end
+	return e and e.place
 end
 
 -- a proc's place in your list (lower = earlier slot)
@@ -149,10 +172,11 @@ local function AddProc(name, icon)
 	if list[key] then
 		list[key].icon = list[key].icon or icon -- already tracked: keep its place
 	else
-		EnsureOrder(list)
+		Ordered() -- older entries get their order / place first
 		local top = 0
 		for _, e in pairs(list) do top = math.max(top, e.order or 0) end
-		list[key] = { name = name, icon = icon, order = top + 1 } -- new ones go to the bottom
+		-- new ones go to the bottom of the list, on the side with room (you can change it)
+		list[key] = { name = name, icon = icon, order = top + 1, place = NewPlace(list) }
 	end
 	if ns.ScanPlayer then ns.ScanPlayer() end
 	if Refresh then Refresh() end
@@ -205,8 +229,56 @@ local function Button(parent, label, w, h, onClick)
 	return b
 end
 
--- one row: icon | name | action button (× remove or + add)
-local function Row(parent)
+-- LEFT / TOP / RIGHT switch on a tracked row: where that proc shows around your character
+local PLACES = { { "left", "LEFT", 36 }, { "top", "TOP", 30 }, { "right", "RIGHT", 40 } }
+local PLACE_TIP = { left = "left of your character", top = "above your character", right = "right of your character" }
+local function PaintPlace(b, on, hover)
+	if on then
+		b.fill:SetTexture(colors.kick[1] * 0.35, colors.kick[2] * 0.35, colors.kick[3] * 0.35, 1)
+		b.text:SetTextColor(1, 1, 1)
+	else
+		b.fill:SetTexture(colors.bg[1], colors.bg[2], colors.bg[3], 1)
+		if hover then b.text:SetTextColor(colors.kick[1], colors.kick[2], colors.kick[3])
+		else b.text:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3]) end
+	end
+end
+local function PlaceSwitch(r)
+	r.places = {}
+	local right = r.action
+	for i = #PLACES, 1, -1 do
+		local key, label, w = PLACES[i][1], PLACES[i][2], PLACES[i][3]
+		local b = CreateFrame("Button", nil, r)
+		b:SetSize(w, 20)
+		ns:Skin(b)
+		b.text = ns:CreateText(b, 11, true, "CENTER")
+		b.text:SetPoint("CENTER")
+		b.text:SetText(label)
+		b:SetPoint("RIGHT", right, "LEFT", (right == r.action) and -8 or -2, 0)
+		b:SetScript("OnClick", function()
+			local e = r.entry
+			if not e or e.place == key then return end
+			e.place = key
+			if ns.ScanPlayer then ns.ScanPlayer() end
+			Refresh()
+		end)
+		b:SetScript("OnEnter", function(self)
+			PaintPlace(self, r.entry and r.entry.place == key, true)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:AddLine("Show " .. (r.entry and r.entry.name or "it") .. " " .. PLACE_TIP[key])
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", function(self)
+			PaintPlace(self, r.entry and r.entry.place == key)
+			GameTooltip:Hide()
+		end)
+		r.places[key] = b
+		right = b
+	end
+	r.name:SetPoint("RIGHT", right, "LEFT", -6, 0)
+end
+
+-- one row: icon | name | [LEFT TOP RIGHT on tracked rows] | action button (× remove or + add)
+local function Row(parent, withPlace)
 	local r = CreateFrame("Frame", nil, parent)
 	r:SetSize(W - 2 * PAD, ROW_H - 4)
 	r.icon = ns:CreateIcon(r, ROW_H - 6)
@@ -217,6 +289,7 @@ local function Row(parent)
 	r.name:SetPoint("RIGHT", -34, 0)
 	r.action = Button(r, "+", 24, 22)
 	r.action:SetPoint("RIGHT", 0, 0)
+	if withPlace then PlaceSwitch(r) end
 	return r
 end
 
@@ -282,7 +355,7 @@ local function Fill(pool, entries, y, actionLabel, onAction, emptyText, draggabl
 	for i, e in ipairs(entries) do
 		local r = pool[i]
 		if not r then
-			r = Row(panel)
+			r = Row(panel, draggable)
 			pool[i] = r
 			if draggable then
 				r:EnableMouse(true)
@@ -292,7 +365,7 @@ local function Fill(pool, entries, y, actionLabel, onAction, emptyText, draggabl
 				r:SetScript("OnEnter", function(self)
 					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 					GameTooltip:AddLine(self.entry and self.entry.name or "")
-					GameTooltip:AddLine("Drag up or down to change its place next to your character.", 0.75, 0.75, 0.75, true)
+					GameTooltip:AddLine("Drag up or down to change its order. LEFT / TOP / RIGHT: where it shows around your character; within each, your order (sides: top to bottom; top row: left to right).", 0.75, 0.75, 0.75, true)
 					GameTooltip:Show()
 				end)
 				r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -305,6 +378,9 @@ local function Fill(pool, entries, y, actionLabel, onAction, emptyText, draggabl
 		r.name:SetText(e.name)
 		r.action.text:SetText(actionLabel)
 		r.action:SetScript("OnClick", function() onAction(e) end)
+		if r.places then
+			for key, b in pairs(r.places) do PaintPlace(b, e.place == key) end
+		end
 		r:Show()
 		y = y + ROW_H
 	end
@@ -400,7 +476,7 @@ local function CreatePanel()
 	local sub = ns:CreateText(panel, 12, false, "LEFT")
 	sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
 	sub:SetTextColor(colors.muted[1], colors.muted[2], colors.muted[3])
-	sub:SetText("This character's procs · glowing icons next to your character")
+	sub:SetText("This character's procs · glowing icons around your character")
 	local close = Button(panel, "×", 24, 24, function() panel:Hide() end)
 	close:SetPoint("TOPRIGHT", -PAD + 4, -PAD + 4)
 
@@ -430,7 +506,7 @@ local function CreatePanel()
 	local add = Button(panel, "ADD", 60, 26, Submit)
 	add:SetPoint("LEFT", box, "RIGHT", 10, 0)
 
-	panel.hTracked = Header(panel, "TRACKED · DRAG TO ORDER (TOP = FIRST SLOT)")
+	panel.hTracked = Header(panel, "TRACKED · DRAG TO ORDER · PICK LEFT, TOP OR RIGHT")
 	dropLine = panel:CreateTexture(nil, "OVERLAY")
 	dropLine:SetTexture(1, 1, 1, 0.9)
 	dropLine:SetHeight(2)
