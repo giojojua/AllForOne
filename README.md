@@ -142,6 +142,8 @@ Right of the action bars. Type `/afo buffs` (or **CHOOSE BUFFS** in `/afo`) to p
 
 ### Choose which procs to show
 Procs appear as glowing icons next to your character. Nothing is tracked until you pick it: type `/afo procs` to open the proc window.
+
+**Order:** forms, stances, presences, paladin auras and Stealth always come first, in your stance bar's order (Cat Form, Bear Form, Shadowform, Battle Stance...), then other buffs without a timer (Prowl, aspects...), then timed procs, so a form you track always keeps the same place.
 - **Add box:** type a buff name or spell ID and press Enter.
 - **Tracked:** your list, with × to remove.
 - **Suggested for your class:** common procs for your class, + to add.
