@@ -108,15 +108,16 @@ local function EnsureOrder(list)
 	for i, e in ipairs(missing) do e.order = top + i end
 end
 
--- Where a proc without a place goes: left, then right (two each, like before you could pick),
--- then top. A list from before places fills in your order: 1 left, 2 right, 3 left, 4 right, rest top.
+-- Where a proc without a place goes: left, then right (three fit on each side), then top.
+-- A list from before places fills in your order: 1 left, 2 right, 3 left, 4 right, 5 left, 6 right, rest top.
+local SIDE_MAX = 3
 local function NewPlace(list)
 	local left, right = 0, 0
 	for _, e in pairs(list) do
 		if e.place == "left" then left = left + 1 elseif e.place == "right" then right = right + 1 end
 	end
-	if left <= right and left < 2 then return "left" end
-	if right < 2 then return "right" end
+	if left <= right and left < SIDE_MAX then return "left" end
+	if right < SIDE_MAX then return "right" end
 	return "top"
 end
 
