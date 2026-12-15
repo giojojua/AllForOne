@@ -170,12 +170,7 @@ local CLOTH = { MAGE = true, WARLOCK = true, PRIEST = true }
 local REMOVABLE = { [45438] = true, [642] = true } -- Ice Block, Divine Shield (Mass Dispel / Shattering Throw)
 
 local function MySpec()
-	local best, pts
-	for i = 1, 3 do
-		local name, _, p = GetTalentTabInfo(i)
-		if name and p and (not pts or p > pts) then best, pts = name, p end
-	end
-	return ns:SpecName(best)
+	return ns:SpecName((ns:TopTree(false))) -- your active talent group (dual spec)
 end
 
 -- a teammate's spell is usable: they're alive and it's off cooldown (you: from the game;

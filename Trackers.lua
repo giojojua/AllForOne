@@ -74,11 +74,7 @@ end
 -- Player spec from talents
 ----------------------------------------------------------------------
 local function UpdatePlayerSpec()
-	local best, bestPoints = nil, 0
-	for i = 1, (GetNumTalentTabs() or 0) do
-		local name, _, points = GetTalentTabInfo(i)
-		if points and points > bestPoints then best, bestPoints = name, points end
-	end
+	local best = ns:TopTree(false) -- your active talent group (dual spec)
 	local g = UnitGUID("player")
 	if g and best then
 		ns.specs[g] = ns:SpecName(best)
@@ -549,19 +545,31 @@ end)
 -- keep the usual values instead.
 ----------------------------------------------------------------------
 local englishClient = (GetLocale and GetLocale() or "enUS"):match("^en") ~= nil
-local asking -- { unit, guid, at }
+local asking -- { unit, guid, at, spoiled }
+local ourInspect, otherInspectAt = false, -10
+
+-- Another addon (GearScore...) or you inspecting someone else: the next talents the game hands
+-- out may be that player's, not our teammate's. Throw such a reply away and ask again later.
+if NotifyInspect and hooksecurefunc then
+	hooksecurefunc("NotifyInspect", function()
+		if ourInspect then return end
+		otherInspectAt = GetTime()
+		if asking then asking.spoiled = true end
+	end)
+end
 
 local function ReadInspect(p)
 	local t, best, bestPts = {}, nil, 0
 	local _, class = UnitClass(p.unit)
 	local trees = class and ns.specNames and ns.specNames[class]
-	for tab = 1, (GetNumTalentTabs(true) or 0) do
-		local tabName, _, pts = GetTalentTabInfo(tab, true)
-		-- another addon may have inspected someone else in between: only take this class's trees
+	local group = ns:TalentGroup(true) -- the spec they're playing, not their primary one
+	for tab = 1, (GetNumTalentTabs(true, false) or 0) do
+		local tabName, _, pts = GetTalentTabInfo(tab, true, false, group)
+		-- someone else's talents slipped in: only take this class's trees
 		if not (trees and tabName and trees[ns:SpecName(tabName)]) then return end
 		if pts and pts > bestPts then best, bestPts = tabName, pts end
-		for i = 1, (GetNumTalents(tab, true) or 0) do
-			local name, _, _, _, rank = GetTalentInfo(tab, i, true)
+		for i = 1, (GetNumTalents(tab, true, false) or 0) do
+			local name, _, _, _, rank = GetTalentInfo(tab, i, true, false, group)
 			if name and rank and rank > 0 then t[name] = rank end
 		end
 	end
@@ -578,6 +586,7 @@ local function InspectNext()
 	if asking and GetTime() - asking.at < 3 then return end
 	asking = nil
 	if InspectFrame and InspectFrame:IsShown() then return end
+	if GetTime() - otherInspectAt < 2 then return end -- someone else's reply may still be coming
 	if (GetNumPartyMembers and GetNumPartyMembers() or 0) == 0 then return end
 	for i = 1, 4 do
 		local u = "party" .. i
@@ -585,7 +594,9 @@ local function InspectNext()
 		if g and not ns.talents[g] and UnitIsPlayer(u) and (not UnitIsConnected or UnitIsConnected(u))
 			and CanInspect(u) and CheckInteractDistance(u, 1) then
 			asking = { unit = u, guid = g, at = GetTime() }
+			ourInspect = true
 			NotifyInspect(u)
+			ourInspect = false
 			return
 		end
 	end
@@ -595,8 +606,36 @@ ns:On("INSPECT_TALENT_READY", function()
 	local p = asking
 	if not p or UnitGUID(p.unit) ~= p.guid then return end
 	asking = nil
+	if p.spoiled then return end -- someone else was inspected meanwhile: ask again later
 	ReadInspect(p)
 	if ClearInspectPlayer and not (InspectFrame and InspectFrame:IsShown()) then ClearInspectPlayer() end
+end)
+
+-- Dual spec swap (Activate Primary / Secondary Spec, 5s cast): a teammate who switches after
+-- we read them (often in the start room) is read again; anyone else's spec is found again
+-- from their spells. Your own swap: ACTIVE_TALENT_GROUP_CHANGED.
+local swapNames
+local function IsSpecSwap(spellName)
+	if not swapNames then
+		swapNames = {}
+		for _, id in ipairs({ 63644, 63645 }) do
+			local name = GetSpellInfo(id)
+			if name then swapNames[name] = true end
+		end
+	end
+	return spellName and swapNames[spellName]
+end
+local function ForgetSpec(g)
+	if not g or g == UnitGUID("player") or not (ns.specs[g] or ns.talents[g]) then return end
+	ns.talents[g], ns.specs[g] = nil, nil
+	if asking and asking.guid == g then asking = nil end
+	ns:Send("SPEC", g)
+end
+ns:On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, spellName)
+	if unit and unit ~= "player" and IsSpecSwap(spellName) then ForgetSpec(UnitGUID(unit)) end
+end)
+ns:On("COMBAT_LOG_EVENT_UNFILTERED", function(_, _, event, srcGUID, _, _, _, _, _, _, spellName)
+	if event == "SPELL_CAST_SUCCESS" and IsSpecSwap(spellName) then ForgetSpec(srcGUID) end
 end)
 
 local inspectTicker, inspectAcc = CreateFrame("Frame"), 0

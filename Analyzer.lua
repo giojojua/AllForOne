@@ -108,9 +108,10 @@ local function HasSilenceTalent()
 	if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return false end
 	local want = {}
 	for _, id in ipairs(SILENCE_TALENTS) do want[Name(id)] = true end
+	local group = ns:TalentGroup(false) -- the spec you're playing (dual spec)
 	for tab = 1, GetNumTalentTabs() do
 		for i = 1, GetNumTalents(tab) do
-			local name, _, _, _, rank = GetTalentInfo(tab, i)
+			local name, _, _, _, rank = GetTalentInfo(tab, i, false, false, group)
 			if name and want[name] and (rank or 0) > 0 then return true end
 		end
 	end
@@ -454,12 +455,7 @@ local function Bracket()
 end
 
 local function MySpec()
-	local best, bestPts
-	for i = 1, 3 do
-		local name, _, pts = GetTalentTabInfo(i)
-		if name and pts and (not bestPts or pts > bestPts) then best, bestPts = name, pts end
-	end
-	return ns:SpecName(best)
+	return ns:SpecName((ns:TopTree(false))) -- your active talent group (dual spec)
 end
 
 local function Begin()

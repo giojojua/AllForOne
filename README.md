@@ -174,5 +174,6 @@ Each character has its own list (a new character starts from your old shared lis
 ### Notes for 3.3.5
 - 3.3.5 has no nameplate API, so enemy debuffs on nameplates come from the combat log: exact when the enemy is your target/focus/arena unit, estimated otherwise.
 - Enemy spec is detected from deep talents only (31/41/51-point talents and their procs: Haunt, Metamorphosis, Chaos Bolt, Mutilate, Penance…), so hybrid talents like Soul Link never give a wrong spec; until one is seen, no spec is shown.
+- Teammates' specs come from their talents (read automatically when they're close, like the inspect window), from the **spec they're playing right now**: a paladin with Retribution as primary and Holy as secondary shows Holy while in Holy. If a teammate switches dual spec (often in the starting room), their talents are read again. If another addon (GearScore...) inspects someone at the same time, that reply is thrown away and the teammate is asked again, so another player's talents never end up on your teammate.
 - The arena gates countdown reads the English system messages.
 - Font: Barlow Condensed (SIL Open Font License, see `Media/OFL.txt`).
