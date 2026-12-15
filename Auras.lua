@@ -247,29 +247,11 @@ end
 ----------------------------------------------------------------------
 -- Scan your auras
 ----------------------------------------------------------------------
--- Proc order: forms / stances / presences / paladin auras / Stealth come first, in your stance
--- bar's order, then other buffs without a timer (Prowl, aspects...) by name, so they always keep
--- the same place; timed procs follow in the order the game lists them.
-local FORM_RANK, ALWAYS_ON, TIMED = 0, 50, 100
+-- Proc order: your order in /afo procs (drag rows there; top = first slot), so a proc always
+-- keeps its place relative to the others
 local function OrderProcs(procs)
-	local stance = {}
-	for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms() or 0) do
-		local _, formName = GetShapeshiftFormInfo(i)
-		if formName then stance[formName] = i end
-	end
-	for _, p in ipairs(procs) do
-		if stance[p.name] then
-			p.rank = FORM_RANK + stance[p.name]
-		elseif (p.dur or 0) == 0 and not ns:AuraTime(p.expires) then
-			p.rank = ALWAYS_ON
-		else
-			p.rank = TIMED
-		end
-	end
-	return ns:Sort(procs, function(a, b)
-		if a.rank ~= b.rank then return a.rank < b.rank end
-		return a.rank == ALWAYS_ON and a.name < b.name -- timed ones keep the game's order
-	end)
+	for i, p in ipairs(procs) do p.rank = (ns.ProcRank and ns:ProcRank(p.name)) or (1000 + i) end
+	return ns:Sort(procs, function(a, b) return a.rank < b.rank end)
 end
 ns.OrderProcs = OrderProcs
 
