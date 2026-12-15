@@ -171,7 +171,7 @@ local function CreateLoC()
 	-- big icon with the countdown on it; nothing else
 	loc = CreateFrame("Frame", nil, ns.root)
 	loc:SetSize(72, 72)
-	ns:Mover("loc", "LOSS OF CONTROL", loc, "CENTER", "CENTER", 0, 230)
+	ns:Mover("loc", "LOSS OF CONTROL", loc, "CENTER", "CENTER", 0, 290) -- above the top proc row, below BG capture timers
 	loc.icon = ns:CreateIcon(loc, 72, 1)
 	loc.icon:SetPoint("CENTER")
 	loc.icon.timer:Hide()
@@ -205,7 +205,7 @@ local procSlots, procHolder = {}, nil
 --   top: a row above your character, centered on how many are in it (4 per row, more rows go up),
 --        below the loss-of-control icon
 -- k = its number within that place (your order), n = how many are up there. No limit.
-local TOP_ROW, TOP_Y, TOP_GAP = 4, 136, 150
+local TOP_ROW, TOP_Y, TOP_GAP = 4, 186, 150 -- top row: icons 158-214px above screen center
 local function SlotPos(place, k, n)
 	if place == "left" or place == "right" then
 		return ((place == "left") and -1 or 1) * 247, 16 - (k - 1) * 100
