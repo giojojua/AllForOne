@@ -16,6 +16,35 @@ local function UseCooldown(guid, class, index, ago)
 	ns:NoteCooldownUsed(guid, class, rec.name)
 end
 
+-- Proc alerts: your tracked procs (/afo procs) in the places you picked, so you see your own
+-- layout (it follows the window while you change it). Tracking none: a sample for your class,
+-- one left, one on top, one right.
+function ns:ShowTestProcs()
+	if not ns.testing then return end
+	local list = {}
+	for _, e in ipairs(ns.TrackedProcs and ns:TrackedProcs() or {}) do
+		local _, _, icon = GetSpellInfo(e.name)
+		list[#list + 1] = { name = e.name, icon = e.icon or icon or "Interface\\Icons\\INV_Misc_QuestionMark" }
+	end
+	if #list == 0 then
+		local _, class = UnitClass("player")
+		local sample = {}
+		for _, s in ipairs(ns.ProcSuggest[class] or {}) do sample[#sample + 1] = s end
+		if #sample < 3 then -- a class without three suggestions: mage procs
+			sample = {}
+			for _, id in ipairs({ 44544, 48108, 57761 }) do
+				local name, _, icon = GetSpellInfo(id)
+				if name then sample[#sample + 1] = { name = name, icon = icon } end
+			end
+		end
+		for i, place in ipairs({ "left", "top", "right" }) do
+			local s = sample[i]
+			if s then list[#list + 1] = { name = s.name, icon = s.icon, place = place } end
+		end
+	end
+	ns:ShowProcs(list)
+end
+
 local function Start(mode)
 	local bg = (mode == "bg")
 	local now = GetTime()
@@ -92,10 +121,7 @@ local function Start(mode)
 	F.team[3].castbar:Fake("Penance", nil, 0.7, false, true)
 	F.playerCast:Fake("Frostbolt", nil, 0.5)
 
-	ns:ShowProcs({
-		{ name = GetSpellInfo(44544) or "Fingers of Frost", icon = Icon(44544), count = 2 },
-		{ name = GetSpellInfo(57761) or "Brain Freeze", icon = Icon(57761), dur = 15, expires = now + 12 },
-	})
+	ns:ShowTestProcs()
 	ns:ShowLoC(Icon(118), "incap", 8, now + 6)
 	-- buff tracker: Arcane Brilliance + Molten Armor on, Fire Ward missing
 	local ab, mo, fw = GetSpellInfo(43002) or "Arcane Brilliance", GetSpellInfo(43046) or "Molten Armor", GetSpellInfo(43010) or "Fire Ward"

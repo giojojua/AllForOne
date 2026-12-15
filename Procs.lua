@@ -133,6 +133,11 @@ local function Ordered()
 	return out
 end
 
+-- your tracked procs in your order (test mode shows them in their places)
+function ns:TrackedProcs()
+	return Ordered()
+end
+
 -- where a tracked proc shows: "left", "top" or "right" of your character (nil if not tracked)
 function ns:ProcPlace(name)
 	local e = name and List()[strlower(name)]

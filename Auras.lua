@@ -255,14 +255,14 @@ local function CreateProcs()
 	for i = 1, 4 do MakeSlot(i) end
 end
 
--- every tracked proc that's up gets a slot (more are made as needed), in the place you picked;
--- one you didn't pick a place for (test mode) fills left, right (two each), then top
+-- every tracked proc that's up gets a slot (more are made as needed), in the place you picked
+-- (p.place, test mode's sample, wins); one without a place fills left, right (two each), then top
 function ns:ShowProcs(list)
 	if not procHolder then return end
 	for i = #procSlots + 1, #list do MakeSlot(i) end
 	local count, place = { left = 0, right = 0, top = 0 }, {}
 	for i, p in ipairs(list) do
-		local at = ns.ProcPlace and ns:ProcPlace(p.name)
+		local at = p.place or (ns.ProcPlace and ns:ProcPlace(p.name))
 		if not at then
 			if count.left <= count.right and count.left < 2 then at = "left"
 			elseif count.right < 2 then at = "right" else at = "top" end
@@ -299,7 +299,10 @@ end
 ns.OrderProcs = OrderProcs
 
 local function ScanPlayer()
-	if ns.testing then return end
+	if ns.testing then -- test mode: keep showing your procs' layout (live while you change /afo procs)
+		if ns.ShowTestProcs then ns:ShowTestProcs() end
+		return
+	end
 	-- worst crowd control on you
 	local best, bestPrio
 	for i = 1, 40 do
