@@ -107,26 +107,34 @@ end
 ----------------------------------------------------------------------
 local function Resolve(body)
 	if not body or not SecureCmdOptionParse then return end
+	-- "#showtooltip Cyclone" names the spell but not who it's cast on: keep it, and take the
+	-- unit ([@focus], [@arena1], [target=party2]...) from the /cast line, so range is checked
+	-- on that unit and not on your target
+	local shown
 	for line in body:gmatch("[^\r\n]+") do
 		local cmd, args = line:match("^%s*([#/]%a+)%s*(.-)%s*$")
 		cmd = cmd and cmd:lower()
 		if (cmd == "#showtooltip" or cmd == "#show") and args ~= "" then
 			local v, unit = SecureCmdOptionParse(args)
-			if v and v ~= "" then return v, unit end
+			if v and v ~= "" then
+				if unit then return v, unit end
+				shown = shown or v
+			end
 		elseif cmd == "/cast" or cmd == "/use" or cmd == "/castrandom" or cmd == "/userandom" then
 			local v, unit = SecureCmdOptionParse(args)
 			if v and v ~= "" then
 				if cmd:find("random") then v = strtrim((strsplit(",", v))) end
-				return v, unit
+				return shown or v, unit
 			end
 		elseif cmd == "/castsequence" and QueryCastSequence then
 			local v, unit = SecureCmdOptionParse(args)
 			if v and v ~= "" then
 				local _, item, spell = QueryCastSequence(v)
-				if spell or item then return spell or item, unit end
+				if spell or item then return shown or spell or item, unit end
 			end
 		end
 	end
+	return shown
 end
 
 -- kind ("spell" / "item" / "slot"), name, icon, cooldown start, duration, count, enable
