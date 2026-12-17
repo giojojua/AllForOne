@@ -28,6 +28,21 @@ local function SetupMinimap()
 		Minimap:SetFrameStrata("LOW")
 		if not Minimap.outline then ns:Skin(Minimap, true) end
 	end)
+	-- North up: the game's "Rotate Minimap" spins the map as you turn, and this square map has no
+	-- compass ring to show where north is. It's turned off once per character; if you turn it
+	-- back on (Interface > Display > Rotate Minimap) it stays on.
+	if first then
+		Step(function()
+			local me = (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
+			ns.db.northUp = ns.db.northUp or {}
+			if ns.db.northUp[me] then return end
+			ns.db.northUp[me] = true
+			if GetCVar("rotateMinimap") == "1" then
+				SetCVar("rotateMinimap", "0")
+				if Minimap_UpdateRotationSetting then Minimap_UpdateRotationSetting() end
+			end
+		end)
+	end
 	function GetMinimapShape() return "SQUARE" end
 
 	-- 2) Blizzard's round art. MinimapBorder, MinimapBorderTop, MinimapNorthTag and the compass
