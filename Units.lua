@@ -335,8 +335,12 @@ function Row:LayoutCooldowns(n)
 	end
 end
 
+-- Your own row shows no cooldown icons: you see them on your action bars. Setting: "Your
+-- cooldowns under your own frame" (ARENA) brings them back.
+local NO_CDS = {}
 function Row:UpdateCooldowns()
-	local list = ns:GetCooldowns(U.GUID(self.unit), U.Class(self.unit), self.unit)
+	local list = (self.unit == "player" and not ns.db.ownCooldowns) and NO_CDS
+		or ns:GetCooldowns(U.GUID(self.unit), U.Class(self.unit), self.unit)
 	self:LayoutCooldowns(#list)
 	for i, icon in ipairs(self.cds) do
 		local e = list[i]

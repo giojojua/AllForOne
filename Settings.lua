@@ -175,6 +175,9 @@ local function Build()
 	Add(Check(win, "Kill target helper", "KILL / CC marks on enemies",
 		function() return ns.db.killHelper ~= false end,
 		function(v) ns.db.killHelper = v; if ns.UpdateKillTarget then pcall(ns.UpdateKillTarget) end end))
+	Add(Check(win, "Your cooldowns under your own frame", "off = only teammates' and enemies' cooldowns",
+		function() return ns.db.ownCooldowns == true end,
+		function(v) ns.db.ownCooldowns = v end))
 	Add(Check(win, "Announce kill target in party chat", nil,
 		function() return ns.db.announceKill ~= false end,
 		function(v) ns.db.announceKill = v end))
