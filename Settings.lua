@@ -187,6 +187,9 @@ local function Build()
 	Add(Check(win, "Report popup after each arena", nil,
 		function() return ns.db.analyzerPopup ~= false end,
 		function(v) ns.db.analyzerPopup = v end))
+	Add(Check(win, "Record arenas with OBS", "tiny magenta square top-left in arenas · OBS setup in README",
+		function() return ns.db.recordMarker == true end,
+		function(v) ns.db.recordMarker = v; if ns.UpdateRecordMarker then ns:UpdateRecordMarker() end end))
 	local arenaRow = CreateFrame("Frame", nil, win)
 	arenaRow:SetSize(CW, 26)
 	local openAnalyzer = Button(arenaRow, "OPEN ANALYZER", (CW - 16) / 3, function()

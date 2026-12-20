@@ -112,7 +112,7 @@ local function Start(mode)
 	ns.fakeTargets = { player = "arena3", party1 = "arena3", arena1 = "player", arena2 = "party2", arena3 = "party1" }
 	ns.fakeRunes = true
 
-	ns.testing = true
+	ns.testing = bg and "bg" or "arena" -- truthy for everything that only asks "testing?"
 	ns:SetFramesForced(true)
 
 	local F = ns.frames
@@ -129,6 +129,7 @@ local function Start(mode)
 	ns.fakeBuffHave = { [strlower(ab)] = { icon = Icon(43002) }, [strlower(mo)] = { icon = Icon(43046), expires = now + 140 } }
 	if ns.UpdateBuffWatch then ns.UpdateBuffWatch() end
 	if not bg then ns:ShowArenaSample(true) end
+	if ns.UpdateRecordMarker then ns:UpdateRecordMarker() end -- OBS marker, to set OBS up
 	if ns.UpdateTargets then ns:UpdateTargets() end
 	ns:Send("RESOURCES_TEST", true)
 	if bg then
@@ -142,6 +143,7 @@ end
 
 local function Stop()
 	ns.testing = false
+	if ns.UpdateRecordMarker then ns:UpdateRecordMarker() end
 	for _, t in ipairs({ ns.cds, ns.trinkets, ns.dr, ns.specs, ns.cdOrder }) do
 		for k in pairs(t) do
 			if type(k) == "string" and k:match("^test%-") then t[k] = nil end
