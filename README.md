@@ -74,6 +74,20 @@ Players and classes in a saved match come from the battleground scoreboard at th
 
 Limits: only what the combat log shows within about 50 yards; no line of sight or positioning; notes are hints, not a grade.
 
+### Record arenas automatically with OBS
+Addons can't talk to other programs, so AllForOne gives OBS a signal it can see: with **Record arenas with OBS** on (`/afo` → ARENA), a tiny **magenta square** (about 12 pixels) sits in the **top-left corner** of the game while you're in an arena — from the starting room until you leave — and nowhere else. It stays when you hide the interface (Alt+Z). The free OBS plugin **Advanced Scene Switcher** watches that corner and starts / stops recording: one video per arena, nothing to press. (OBS 30 or newer on Mac.)
+
+One-time setup:
+1. Install **Advanced Scene Switcher** for OBS and restart OBS.
+2. In WoW turn on **Record arenas with OBS**, then type `/afo test`: the square shows (test mode shows it so you can set OBS up without queueing).
+3. In OBS: **Tools → Advanced Scene Switcher → Macros**, add a macro (`+`), name it `Arena`.
+4. **Condition:** type **Video** → your WoW capture source → the **color** check → color `#FF00FF` (magenta). Turn on checking **only an area** and select the top-left corner around the square (a bit bigger than it). Set how much of that area must be the color to about 50%.
+5. **Actions:** **Recording → Start recording**. **Else actions:** **Recording → Stop recording**.
+6. Tick **Perform actions only on condition change**.
+7. Check it: `/afo test` off → recording stops; `/afo test` on → it starts. Turn test mode off, and that's it.
+
+Your WoW capture must include the corner (don't crop it out). OBS has to be open to record.
+
 ### Battlegrounds
 - **Raid frames:** in a battleground (or any raid) the party rows on the left hide and a compact grid takes their place under your own frame: one column per group (in Alterac Valley and Isle of Conquest: 10 players per column, so 40 players fit in 4 columns), class-colored health, the most important debuff on each player (crowd control first, then anything you can dispel), a white ring on your target, faded when out of range. Left-click targets, right-click opens the usual raid menu. Move it as "RAID / BATTLEGROUND"; turn it off in `/afo` settings.
 - **Flag carriers (Warsong Gulch, Eye of the Storm):** two rows under the minimap: **EFC** (enemy carrying your flag) and **FFC** (your carrier) with class color, health when known (raid member, or an enemy you target/focus/mouse over) and how long they've held it. Click a row to target that carrier. WoW doesn't let addons change click targets during combat, so if a carrier changes mid-fight, the click updates once you leave combat.

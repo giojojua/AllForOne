@@ -1189,3 +1189,38 @@ ns:Listen("REFRESH_ALL", function()
 	if menuFrame then menuFrame:SetAlpha(ns.db.menuAlpha) end
 	for _, bg in ipairs(chatBgs) do bg:SetAlpha(ns.db.chatAlpha or 0.4) end
 end)
+
+----------------------------------------------------------------------
+-- Arena recording with OBS: addons can't talk to other programs, so while you're in an arena
+-- a tiny solid magenta square sits in the top-left corner of the game. OBS's Advanced Scene
+-- Switcher plugin watches that corner and starts / stops recording by itself (setup steps in
+-- the README). Off unless "Record arenas with OBS" is on. Also shown in arena test mode, so
+-- OBS can be set up without queueing.
+----------------------------------------------------------------------
+local marker
+function ns:UpdateRecordMarker()
+	local _, kind = IsInInstance()
+	local want = ns.db and ns.db.recordMarker and (kind == "arena" or ns.testing == "arena")
+	if not want then
+		if marker then marker:Hide() end
+		return
+	end
+	if not marker then
+		-- on WorldFrame, not UIParent: it stays when you hide the interface (Alt+Z)
+		marker = CreateFrame("Frame", nil, WorldFrame)
+		marker:SetFrameStrata("TOOLTIP")
+		marker:SetFrameLevel(100)
+		local t = marker:CreateTexture(nil, "OVERLAY")
+		t:SetAllPoints()
+		t:SetTexture(1, 0, 1, 1)
+	end
+	-- about 12 screen pixels whatever the resolution
+	local h = tonumber(((GetCVar("gxResolution") or ""):match("%d+x(%d+)"))) or 1080
+	local px = (WorldFrame:GetHeight() or 768) / h
+	marker:SetSize(12 * px, 12 * px)
+	marker:ClearAllPoints()
+	marker:SetPoint("TOPLEFT", WorldFrame, "TOPLEFT", 0, 0)
+	marker:Show()
+end
+ns:On("PLAYER_ENTERING_WORLD", function() ns:UpdateRecordMarker() end)
+ns:On("ZONE_CHANGED_NEW_AREA", function() ns:UpdateRecordMarker() end)
