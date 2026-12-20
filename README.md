@@ -20,7 +20,7 @@ A minimal, PvP-focused UI for World of Warcraft 3.3.5 (Wrath of the Lich King).
 - **Who targets whom:** right of every pet bar: the icon + label of who that player is targeting (`#2` = arena 2, `YOU`), and a badge with how many of the other team are targeting them (red on your side, amber on the enemy side).
 - **Drinking:** a player who is drinking shows `DRINKING` instead of their health %.
 - **Right:** arena enemies 1–5, mirrored: spec, health/power, trinket, pet bar, cast bar, tracked cooldowns, diminishing-returns tracker. Right-click an enemy frame to set focus.
-- **Cooldown icons have no cap:** every tracked cooldown shows, on cooldown or ready. Up to 8 fit under a frame; with more, the row carries on toward the middle of the screen (right for your team, left for the enemies).
+- **Cooldown icons have no cap:** every tracked cooldown shows, on cooldown or ready. Up to 8 fit under a frame; with more, the row carries on toward the middle of the screen (right for your team, left for the enemies). Your own frame shows none (you see yours on your action bars); turn on **Your cooldowns under your own frame** in `/afo` → ARENA to bring them back.
 - **Center:** target frame (cast bar, your debuffs, dispellable buffs, combo points), target of target, focus with cast bar, your cast bar. The middle of the screen stays clear for your character.
 - **Swing timer:** two thin bars under your cast bar (main hand, off hand) while you auto-attack; Auto Shot / wand Shoot for ranged. Handles dual-wield, parry haste, Heroic Strike/Cleave/Maul/Raptor Strike, Slam and haste changes.
 - **Next to your character:** proc alerts (Fingers of Frost, Hot Streak, Predator's Swiftness, …) and a loss-of-control alert when you are CC'd.
