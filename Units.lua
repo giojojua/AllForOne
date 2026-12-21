@@ -488,18 +488,6 @@ function Row:UpdateTargets()
 		w.icon:Hide()
 		w.label:SetText("")
 	end
-	local count = 0
-	local first, last = 1, 5
-	if not self.enemy then first, last = 6, 10 end
-	for i = first, last do
-		if targetsNow[GROUP[i]] == self.unit then count = count + 1 end
-	end
-	if count > 0 then
-		w.badgeText:SetText(count)
-		w.badge:Show()
-	else
-		w.badge:Hide()
-	end
 end
 
 function ns:UpdateTargets()
@@ -595,25 +583,15 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 
 	if enemy then f.ring = CreateRing(f, 2) end
 
-	-- who this unit is targeting + how many of the other team target it: top line, left of the cast bar
+	-- who this unit is targeting (their icon + #arena / YOU / name): top line, left of the cast bar
 	local w = CreateFrame("Frame", nil, f)
 	f:Place(w, 0, -CAST_TOP, 60, 14)
 	w.icon = ns:CreateIcon(w, 14)
 	w.icon:SetPoint("LEFT", w, "LEFT", 0, 0)
 	w.label = ns:CreateText(w, 11, true, "LEFT")
 	w.label:SetPoint("LEFT", w.icon, "RIGHT", 4, 0)
-	w.label:SetWidth(26)
+	w.label:SetWidth(42)
 	w.label:SetHeight(14)
-	w.badge = CreateFrame("Frame", nil, w)
-	w.badge:SetSize(14, 14)
-	w.badge:SetPoint("RIGHT", w, "RIGHT", 0, 0)
-	ns:Skin(w.badge)
-	local bc = enemy and colors.kick or colors.danger
-	w.badge.fill:SetTexture(bc[1], bc[2], bc[3], 1)
-	w.badgeText = ns:CreateText(w.badge, 11, true, "CENTER")
-	w.badgeText:SetPoint("CENTER", 0, 0)
-	w.badgeText:SetTextColor(enemy and 0 or 1, enemy and 0 or 1, enemy and 0 or 1)
-	w.badge:Hide()
 	f.whoFrame = w
 
 	-- Pet: smaller bar under the owner, on the class-icon side of the health bar
