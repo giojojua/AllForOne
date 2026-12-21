@@ -210,11 +210,11 @@ end
 ----------------------------------------------------------------------
 -- Team / arena row
 -- Layout, left to right: class icon | health+power | trinket. Same on both sides,
--- then underneath: pet (with its type icon), cooldowns, cast bar.
+-- then underneath: pet (with its type icon), cast bar. Cooldowns: one block under the team.
 -- so every frame has its class icon on the left. Side icons (enemy DR / team debuffs)
 -- sit on the side facing the screen center.
 ----------------------------------------------------------------------
-local ROW_W, ROW_STRIDE = 292, 126
+local ROW_W, ROW_STRIDE = 292, 92 -- row: 0-40 bars, 44-58 pet + target, 62-76 cast bar
 local Row = {}
 
 function Row:Place(child, x, y, w, h)
@@ -308,40 +308,55 @@ function Row:UpdateTrinket()
 	end
 end
 
--- Cooldown icons under the row: as many as the unit has, no cap. Up to 8 fit under the frame;
--- more carry on past its edge toward the middle of the screen (right for your team, left for
--- the enemy team, or whichever side faces the middle after you move the frames).
-local CD_SIZE, CD_GAP, CD_Y = 30, 3, 62
-local CD_FIT = math.floor((ROW_W + CD_GAP) / (CD_SIZE + CD_GAP))
+-- Cooldowns: not under each frame but in one block under the last frame of each side (your
+-- team / the enemy team): one line per player, a small class icon first so you see whose they
+-- are, then their cooldowns. No cap: up to 7 fit next to the class icon under the frame width;
+-- more carry on toward the middle of the screen (the whole line shifts left on the right half).
+-- Your own line is off (you see your cooldowns on your action bars); the setting "Your cooldowns
+-- under your own frame" brings it back.
+local CD_SIZE, CD_GAP, CD_LINE = 30, 3, 34
+local CD_WHO = CD_SIZE + 6 -- class icon + gap
+local CD_FIT = math.floor((ROW_W - CD_WHO + CD_GAP) / (CD_SIZE + CD_GAP))
+local NO_CDS = {}
 
 function Row:LayoutCooldowns(n)
+	local line = self.cdLine
 	for i = #self.cds + 1, n do
-		self.cds[i] = ns:CreateIcon(self, CD_SIZE, 13)
+		self.cds[i] = ns:CreateIcon(line, CD_SIZE, 13)
 	end
 	local x0 = 0
 	if n > CD_FIT then
 		local x = self:GetCenter()
 		local mid = UIParent:GetCenter()
 		if x and mid and x * self:GetEffectiveScale() > mid * UIParent:GetEffectiveScale() then
-			x0 = ROW_W - (n * (CD_SIZE + CD_GAP) - CD_GAP) -- ends at the frame's right edge
+			x0 = ROW_W - (CD_WHO + n * (CD_SIZE + CD_GAP) - CD_GAP) -- ends at the frame's right edge
 		end
 	end
 	local key = x0 .. ":" .. #self.cds
 	if self.cdLayout == key then return end
 	self.cdLayout = key
+	line.who:ClearAllPoints()
+	line.who:SetPoint("TOPLEFT", line, "TOPLEFT", x0, 0)
 	for i, icon in ipairs(self.cds) do
 		icon:ClearAllPoints()
-		icon:SetPoint("TOPLEFT", self, "TOPLEFT", x0 + (i - 1) * (CD_SIZE + CD_GAP), -CD_Y)
+		icon:SetPoint("TOPLEFT", line, "TOPLEFT", x0 + CD_WHO + (i - 1) * (CD_SIZE + CD_GAP), 0)
 	end
 end
 
--- Your own row shows no cooldown icons: you see them on your action bars. Setting: "Your
--- cooldowns under your own frame" (ARENA) brings them back.
-local NO_CDS = {}
 function Row:UpdateCooldowns()
+	if not self.cdLine then return end -- before LOGIN made the cooldown block
 	local list = (self.unit == "player" and not ns.db.ownCooldowns) and NO_CDS
 		or ns:GetCooldowns(U.GUID(self.unit), U.Class(self.unit), self.unit)
+	self.cdCount = #list
 	self:LayoutCooldowns(#list)
+	-- whose line: class icon (always the class, also while an enemy's frame shows its CC)
+	local class = U.Class(self.unit)
+	local coords = class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
+	if coords and self.cdLine.class ~= class then
+		self.cdLine.class = class
+		self.cdLine.who.tex:SetTexture(CLASS_TEX)
+		self.cdLine.who.tex:SetTexCoord(coords[1] + 0.015, coords[2] - 0.015, coords[3] + 0.015, coords[4] - 0.015)
+	end
 	for i, icon in ipairs(self.cds) do
 		local e = list[i]
 		-- only touch an icon when what it shows actually changed (no flicker / restarted timers)
@@ -353,6 +368,37 @@ function Row:UpdateCooldowns()
 			else
 				icon:Clear()
 			end
+		end
+	end
+end
+
+-- The block sits under the last frame that's showing (2v2, 3v3, 5v5; in a raid only yours);
+-- lines in frame order, only for players with cooldowns to show.
+local function LayoutCdBlock(rows, block)
+	if not block then return end
+	local last = 0
+	for i, f in ipairs(rows) do
+		if f:IsVisible() then last = i end
+	end
+	local y = -((last - 1) * ROW_STRIDE + 76 + 12) -- 12px under the last cast bar
+	if block.y ~= y then
+		block.y = y
+		block:ClearAllPoints()
+		block:SetPoint("TOPLEFT", block:GetParent(), "TOPLEFT", 0, y)
+	end
+	local k = 0
+	for _, f in ipairs(rows) do
+		local line = f.cdLine
+		if f:IsVisible() and (f.cdCount or 0) > 0 then
+			if line.k ~= k then
+				line.k = k
+				line:ClearAllPoints()
+				line:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -k * CD_LINE)
+			end
+			line:Show()
+			k = k + 1
+		else
+			line:Hide()
 		end
 	end
 end
@@ -516,10 +562,11 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 	-- your own row has no cast bar: your cast shows on the main cast bar in the middle
 	if unit ~= "player" then
 		f.castbar = ns:CreateCastbar(f, 248, 14, { iconSize = 0, fontSize = 12, lock = false })
-		f:Place(f.castbar, 0, 96, 248, 14)
+		f:Place(f.castbar, 0, 62, 248, 14)
 		f.castbar:SetUnit(unit)
 	end
 
+	-- this player's line in the cooldown block under the team (made in LOGIN, see CdLine)
 	f.cds = {} -- made as needed (Row:LayoutCooldowns)
 
 	f.side = {}
@@ -906,8 +953,25 @@ ns:Listen("LOGIN", function()
 
 	local team = Holder(ROW_W, groupH)
 	ns:Mover("team", "YOUR TEAM", team, "TOPLEFT", "TOPLEFT", 180, -320)
+	-- cooldown blocks: one per side, under the last frame (LayoutCdBlock)
+	local function CdLine(f, block)
+		local line = CreateFrame("Frame", nil, block)
+		line:SetSize(ROW_W, CD_SIZE)
+		line.who = ns:CreateIcon(line, CD_SIZE, 13)
+		line.who:Show()
+		if f.enemy then
+			line.num = ns:CreateText(line.who, 11, true, "LEFT")
+			line.num:SetPoint("TOPLEFT", 2, -1)
+			line.num:SetText(f.unit:match("%d"))
+		end
+		line:Hide()
+		f.cdLine = line
+	end
+	F.teamCds = CreateFrame("Frame", nil, team)
+	F.teamCds:SetSize(ROW_W, CD_LINE)
 	F.team = {}
 	F.team[1] = CreateRow("player", "pet", false, 1, team)
+	CdLine(F.team[1], F.teamCds)
 	-- party rows live on their own sub-frame: in a raid (battlegrounds) they hide and the
 	-- raid frames take over, so your group isn't shown twice
 	local partyHolder = CreateFrame("Frame", nil, team, "SecureHandlerStateTemplate")
@@ -918,13 +982,17 @@ ns:Listen("LOGIN", function()
 	ns.partyHolder = partyHolder
 	for i = 1, 4 do
 		F.team[i + 1] = CreateRow("party" .. i, "partypet" .. i, false, i + 1, partyHolder)
+		CdLine(F.team[i + 1], F.teamCds)
 	end
 
 	local arena = Holder(ROW_W, groupH)
 	ns:Mover("arena", "ENEMY TEAM", arena, "TOPRIGHT", "TOPRIGHT", -180, -320)
+	F.arenaCds = CreateFrame("Frame", nil, arena)
+	F.arenaCds:SetSize(ROW_W, CD_LINE)
 	F.arena = {}
 	for i = 1, 5 do
 		F.arena[i] = CreateRow("arena" .. i, "arenapet" .. i, true, i, arena)
+		CdLine(F.arena[i], F.arenaCds)
 	end
 
 	-- center column, positions from the 1920x1080 design relative to screen center
@@ -1031,6 +1099,8 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
 		ns:UpdateTargets()
 		for _, f in ipairs(ns.frames.team) do if f:IsShown() then f:UpdateState(); f:UpdateCooldowns() end end
 		for _, f in ipairs(ns.frames.arena) do if f:IsShown() then f:UpdateState(); f:UpdateSide(); f:UpdateCooldowns() end end
+		LayoutCdBlock(ns.frames.team, ns.frames.teamCds)
+		LayoutCdBlock(ns.frames.arena, ns.frames.arenaCds)
 	end
 end)
 
