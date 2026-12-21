@@ -17,7 +17,7 @@ A minimal, PvP-focused UI for World of Warcraft 3.3.5 (Wrath of the Lich King).
 
 ### What's on screen
 - **Left:** you, then your party, each with PvP trinket, health/power, class icon, pet bar, cast bar, and dispellable / CC debuffs. Your class resource sits right above your own frame (Death Knight runes, Shaman totems with timers, Druid mana in cat/bear form, Warlock soul shards).
-- **Who targets whom:** top left of every frame (left of the cast bar): the icon + label of who that player is targeting (`#2` = arena 2, `YOU`, or a name).
+- **Who targets whom:** top left of every frame (left of the cast bar): the icon + name of who that player is targeting (`YOU` when it's you; a long name ends in "...").
 - **Drinking:** a player who is drinking shows `DRINKING` instead of their health %.
 - **Right:** arena enemies 1–5, mirrored: spec, health/power, trinket, pet bar, cast bar, diminishing-returns tracker. Right-click an enemy frame to set focus.
 - **Cooldowns in one block per team:** under the last frame of each side (your team on the left, the enemy team on the right) — one line per player: a small class icon, then all their tracked cooldowns, on cooldown or ready. No cap: up to 7 fit under the frame width, more carry on toward the middle of the screen. Your own line is off (you see yours on your action bars); turn on **Your cooldowns under your own frame** in `/afo` → ARENA to bring it back. The frames themselves are shorter: on top of each frame, **who they target** (left) and the **cast bar with its spell icon** (right); then the bars; then the pet.

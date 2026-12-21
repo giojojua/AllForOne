@@ -217,6 +217,7 @@ end
 ----------------------------------------------------------------------
 local ROW_W, ROW_STRIDE = 292, 92 -- row: top line (target | cast bar, 14px, 4px gap), 40px bars, pet
 local CAST_TOP = 18 -- the cast bar sits this far above the bars; rows start that much lower
+local TGT_W = 46 -- top line: who it targets (14px icon + 28px name), then the cast bar to the right edge
 local Row = {}
 
 function Row:Place(child, x, y, w, h)
@@ -472,12 +473,8 @@ function Row:UpdateTargets()
 	local tgt = targetsNow[self.unit]
 	if tgt then
 		PaintClassIcon(w.icon, tgt)
-		local n = tgt:match("^arena(%d)$")
-		local label
-		if n then label = "#" .. n
-		elseif tgt == "player" then label = "YOU"
-		else label = U.Name(tgt) or "" end
-		w.label:SetText(label)
+		-- their name (too long ends in "..." by itself: the label has a fixed width); you: YOU
+		w.label:SetText(tgt == "player" and "YOU" or U.Name(tgt) or "")
 		if U.IsPlayer(tgt) then
 			w.label:SetTextColor(ns:ClassColor(U.Class(tgt)))
 		else
@@ -553,8 +550,8 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 	-- on the left (made further down), the cast bar with its spell icon on the right, ending at
 	-- the frame's right edge. Your own row has no cast bar: yours is the main one in the middle
 	if unit ~= "player" then
-		f.castbar = ns:CreateCastbar(f, ROW_W - 66, 14, { iconSize = 14, fontSize = 12, lock = false })
-		f:Place(f.castbar, 66, -CAST_TOP, ROW_W - 66, 14)
+		f.castbar = ns:CreateCastbar(f, ROW_W - TGT_W - 4, 14, { iconSize = 14, fontSize = 12, lock = false })
+		f:Place(f.castbar, TGT_W + 4, -CAST_TOP, ROW_W - TGT_W - 4, 14)
 		f.castbar:SetUnit(unit)
 	end
 
@@ -583,14 +580,14 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 
 	if enemy then f.ring = CreateRing(f, 2) end
 
-	-- who this unit is targeting (their icon + #arena / YOU / name): top line, left of the cast bar
+	-- who this unit is targeting (their icon + name / YOU): top line, left of the cast bar
 	local w = CreateFrame("Frame", nil, f)
-	f:Place(w, 0, -CAST_TOP, 60, 14)
+	f:Place(w, 0, -CAST_TOP, TGT_W, 14)
 	w.icon = ns:CreateIcon(w, 14)
 	w.icon:SetPoint("LEFT", w, "LEFT", 0, 0)
 	w.label = ns:CreateText(w, 11, true, "LEFT")
 	w.label:SetPoint("LEFT", w.icon, "RIGHT", 4, 0)
-	w.label:SetWidth(42)
+	w.label:SetWidth(TGT_W - 18) -- one line, fixed width: a long name ends in "..."
 	w.label:SetHeight(14)
 	f.whoFrame = w
 
