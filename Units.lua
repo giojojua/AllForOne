@@ -209,12 +209,13 @@ end
 
 ----------------------------------------------------------------------
 -- Team / arena row
--- Layout: cast bar on top; then left to right: class icon | health+power | trinket (same on
--- both sides); underneath: pet (with its type icon). Cooldowns: one block under the team.
+-- Layout: top line = who it targets (left) | cast bar with spell icon (right); then left to
+-- right: class icon | health+power | trinket (same on both sides); underneath: pet (with its
+-- type icon). Cooldowns: one block under the team.
 -- so every frame has its class icon on the left. Side icons (enemy DR / team debuffs)
 -- sit on the side facing the screen center.
 ----------------------------------------------------------------------
-local ROW_W, ROW_STRIDE = 292, 92 -- row: cast bar on top (14px, 4px gap), then 40px bars, then pet + target
+local ROW_W, ROW_STRIDE = 292, 92 -- row: top line (target | cast bar, 14px, 4px gap), 40px bars, pet
 local CAST_TOP = 18 -- the cast bar sits this far above the bars; rows start that much lower
 local Row = {}
 
@@ -560,11 +561,12 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 	f:Place(f.trinket, 252, 0, 40, 40)
 	f.trinket:Set(ns.trinketIcon)
 
-	-- cast bar ON TOP of the frame (power, pet and cooldowns are below it). Your own row has
-	-- none: your cast shows on the main cast bar in the middle (its space stays, rows line up)
+	-- top line, above the frame (power, pet and cooldowns are below it): who this unit targets
+	-- on the left (made further down), the cast bar with its spell icon on the right, ending at
+	-- the frame's right edge. Your own row has no cast bar: yours is the main one in the middle
 	if unit ~= "player" then
-		f.castbar = ns:CreateCastbar(f, 248, 14, { iconSize = 0, fontSize = 12, lock = false })
-		f:Place(f.castbar, 0, -CAST_TOP, 248, 14)
+		f.castbar = ns:CreateCastbar(f, ROW_W - 66, 14, { iconSize = 14, fontSize = 12, lock = false })
+		f:Place(f.castbar, 66, -CAST_TOP, ROW_W - 66, 14)
 		f.castbar:SetUnit(unit)
 	end
 
@@ -593,9 +595,9 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 
 	if enemy then f.ring = CreateRing(f, 2) end
 
-	-- who this unit is targeting + how many of the other team target it (right of the pet bar)
+	-- who this unit is targeting + how many of the other team target it: top line, left of the cast bar
 	local w = CreateFrame("Frame", nil, f)
-	f:Place(w, 188, 44, 60, 14)
+	f:Place(w, 0, -CAST_TOP, 60, 14)
 	w.icon = ns:CreateIcon(w, 14)
 	w.icon:SetPoint("LEFT", w, "LEFT", 0, 0)
 	w.label = ns:CreateText(w, 11, true, "LEFT")
