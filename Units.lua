@@ -594,10 +594,12 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 
 	-- Pet: smaller bar under the owner, on the class-icon side of the health bar
 	if petUnit then
-		local p = SecureUnit(f, petUnit, 140, 14, enemy and "focus" or nil)
-		-- pet bar starts where the owner's health bar starts; its icon sits right-aligned under the class icon
-		f:Place(p, 44, 44, 140, 14)
-		p.bar = ns:CreateBar(p, 140, 14)
+		-- pet bar: from where the owner's health bar starts to the frame's right edge (who the unit
+		-- targets moved to the top line, so the whole width is free); its icon sits under the class icon
+		local PET_W = ROW_W - 44
+		local p = SecureUnit(f, petUnit, PET_W, 14, enemy and "focus" or nil)
+		f:Place(p, 44, 44, PET_W, 14)
+		p.bar = ns:CreateBar(p, PET_W, 14)
 		p.bar:SetAllPoints(p)
 		p.name = ns:CreateText(p.bar, 11, true, "LEFT")
 		p.name:SetPoint("LEFT", 6, 0)
