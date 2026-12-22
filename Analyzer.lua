@@ -70,6 +70,7 @@ local DEFENSIVES = {
 
 local N = {}      -- id -> name
 local IS = {}     -- set name -> kind
+local CC_LINE_SKIP = {} -- crowd control that gets no timeline line (talent procs, charge stun)
 local function Name(id)
 	if not N[id] then N[id] = GetSpellInfo(id) or ("#" .. id) end
 	return N[id]
@@ -93,6 +94,7 @@ local function BuildSets()
 	IS.grounding = Name(8177)
 	IS.checkCC = {}
 	for _, id in ipairs(CHECKED_CC) do IS.checkCC[Name(id)] = true end
+	for _, id in ipairs({ 12355, 7922 }) do CC_LINE_SKIP[Name(id)] = true end -- Impact (talent proc), Charge Stun
 	IS.snare, IS.immuneOk = {}, {}
 	for _, id in ipairs(SNARES) do IS.snare[Name(id)] = true end
 	for _, id in ipairs(IMMUNE_OK) do IS.immuneOk[Name(id)] = true end
@@ -393,6 +395,41 @@ local function CooldownLine(src, dst, dstName, spell, now)
 	return Line(l, now)
 end
 
+-- a line for hard crowd control landing on a player (Cyclone, Polymorph, Sap, Fear, Seduction,
+-- Cheap Shot, Freezing Trap...): who cast it, on whom, and later how long it lasted. Crowd
+-- control on the cooldown list (Hammer of Justice, Kidney Shot, Blind...) already has its
+-- cooldown line: that line gets how long it lasted (when it names one target). Talent procs and
+-- charge stuns (CC_LINE_SKIP) are left out.
+local function CcLine(src, dst, dstName, spell, now)
+	if not (M.start and spell) then return end
+	local cc = ns.CC[spell]
+	if not cc or (ns.ccPriority[cc.cat] or 0) < 7 or CC_LINE_SKIP[spell] then return end
+	if not (dst == Me() or team[dst] or enemies[dst]) then return end -- players only, not pets
+	local who = Caster(src)
+	if not who then return end
+	local key = dst .. spell
+	if ns.Trinket[spell] or ns.Racial[spell] or (who.class and ns.CD[who.class .. ":" .. spell]) then
+		local l = M.lastLine[src]
+		if l and l.spell == spell and l.on and not l.res and now - (l.at or 0) < 3 then M.ccLines[key] = l end
+		return
+	end
+	local open = M.ccLines[key]
+	if open and not open.res then open.res = format("%.1fs", now - open.at) end -- cast again before it ended
+	local l = Line({ k = "cc", who = who.who, class = who.class, me = who.me, spell = spell,
+		on = (dst == Me()) and "you" or NameOnly(dstName) }, now)
+	M.ccLines[key] = l
+end
+-- the crowd control ended: how long it lasted, or that damage broke it
+local function CcLineEnd(event, dst, spell, now)
+	local key = dst and spell and (dst .. spell)
+	local l = key and M.ccLines[key]
+	if not l then return end
+	M.ccLines[key] = nil
+	if l.res then return end -- already says something (cast again, a mistake...)
+	local d = format("%.1fs", now - l.at)
+	l.res = (event == "SPELL_AURA_REMOVED") and d or ("broken after " .. d)
+end
+
 ----------------------------------------------------------------------
 -- Your trinket / defensives readiness
 ----------------------------------------------------------------------
@@ -476,7 +513,7 @@ local function Begin()
 		dispels = { cleanse = 0, purge = 0, enemy = 0 },
 		range = { combat = 0, outHealer = 0, mateOut = 0, noTarget = 0 },
 		dmgRing = {},
-		openCC = {}, myCCOn = {}, ccActive = {}, pendingKicks = {}, castStart = {}, lastCast = nil,
+		openCC = {}, myCCOn = {}, ccActive = {}, ccLines = {}, pendingKicks = {}, castStart = {}, lastCast = nil,
 	}
 	wipe(log)
 	RefreshUnits()
@@ -572,6 +609,7 @@ local function Finish(result)
 	m.lines, m.lastLine = packed, nil
 	-- trim live-only fields before saving
 	m.dmgRing, m.openCC, m.myCCOn, m.ccActive, m.pendingKicks, m.castStart, m.lastCast, m.enemyByGUID, m.teamSeen = nil, nil, nil, nil, nil, nil, nil, nil, nil
+	m.ccLines = nil
 	for _, e in ipairs(m.enemies) do e.unit, e.guid, e.firstHurt = nil, nil, nil end
 	Store(m)
 	ns:Send("ANALYZER_MATCH", m)
@@ -586,6 +624,7 @@ local function OnCC(event, src, srcName, dst, dstName, spell)
 	if not cc then return end
 	local now = Now()
 	if event == "SPELL_AURA_APPLIED" or event == "SPELL_AURA_REFRESH" then
+		CcLine(src, dst, dstName, spell, now)
 		-- on you
 		if dst == Me() and not M.openCC[spell] then
 			M.openCC[spell] = { t = now, cat = cc.cat }
@@ -618,6 +657,7 @@ local function OnCC(event, src, srcName, dst, dstName, spell)
 			M.ccActive[dst][spell] = { src = src, name = srcName, t = now, expires = now + (cc.dur or 6) }
 		end
 	elseif event == "SPELL_AURA_REMOVED" or event == "SPELL_AURA_BROKEN" or event == "SPELL_AURA_BROKEN_SPELL" then
+		CcLineEnd(event, dst, spell, now)
 		if dst == Me() and M.openCC[spell] then
 			local d = now - M.openCC[spell].t
 			M.cc.onMeTime = M.cc.onMeTime + d

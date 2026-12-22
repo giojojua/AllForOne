@@ -54,6 +54,7 @@ Every arena you play is recorded from the combat log. When the match ends a smal
   - defensives show the health of whoever they protect: `Ice Block (28%)`
   - interrupts say what they stopped: `Kick on Lumen: interrupted Flash Heal`
   - pets count for their owner (a Felhunter's Spell Lock shows as the warlock's)
+- **Crowd control** landing on any player, with how long it lasted: `Cyclone on you: 6.0s`, `Polymorph on Vex: broken after 1.2s` (Cyclone, Polymorph, Sap, Fear, Seduction, Hibernate, Mind Control, Banish, Cheap Shot, Freezing Trap…). Crowd control on the cooldown list keeps its cooldown line and gets the time too: `Blind on Grimtusk: 10.0s`. Talent procs (Impact) are left out.
 - **Trinkets** with the crowd control they broke: `Trinket: Kidney Shot`.
 - **Deaths**, and under each of your team's deaths its last 10 seconds: damage by spell and source, crowd control, cooldowns used, trinket.
 - **Big mistakes in orange** (on the cooldown's own line when there is one):
