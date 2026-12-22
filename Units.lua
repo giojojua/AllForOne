@@ -209,12 +209,16 @@ end
 
 ----------------------------------------------------------------------
 -- Team / arena row
--- Layout, left to right: class icon | health+power | trinket. Same on both sides,
--- then underneath: pet (with its type icon), cast bar. Cooldowns: one block under the team.
+-- Layout: top line = who it targets (left) | cast bar with spell icon (right); then left to
+-- right: class icon | health+power | trinket (same on both sides); underneath: pet (with its
+-- type icon). Cooldowns: one block under the team.
 -- so every frame has its class icon on the left. Side icons (enemy DR / team debuffs)
 -- sit on the side facing the screen center.
 ----------------------------------------------------------------------
-local ROW_W, ROW_STRIDE = 292, 92 -- row: 0-40 bars, 44-58 pet + target, 62-76 cast bar
+local ROW_W, ROW_STRIDE = 292, 92 -- row: top line (target | cast bar, 14px, 4px gap), 40px bars, pet
+local CAST_TOP = 18 -- the cast bar sits this far above the bars; rows start that much lower
+local TGT_W = 40 -- top line: who it targets, as wide as the class icon under it (14px icon + 22px name);
+-- the cast bar starts where the health bar does (44px) and runs to the right edge
 local Row = {}
 
 function Row:Place(child, x, y, w, h)
@@ -380,7 +384,7 @@ local function LayoutCdBlock(rows, block)
 	for i, f in ipairs(rows) do
 		if f:IsVisible() then last = i end
 	end
-	local y = -((last - 1) * ROW_STRIDE + 76 + 12) -- 12px under the last cast bar
+	local y = -((last - 1) * ROW_STRIDE + CAST_TOP + 58 + 12) -- 12px under the last pet bar
 	if block.y ~= y then
 		block.y = y
 		block:ClearAllPoints()
@@ -470,12 +474,8 @@ function Row:UpdateTargets()
 	local tgt = targetsNow[self.unit]
 	if tgt then
 		PaintClassIcon(w.icon, tgt)
-		local n = tgt:match("^arena(%d)$")
-		local label
-		if n then label = "#" .. n
-		elseif tgt == "player" then label = "YOU"
-		else label = U.Name(tgt) or "" end
-		w.label:SetText(label)
+		-- their name (too long ends in "..." by itself: the label has a fixed width); you: YOU
+		w.label:SetText(tgt == "player" and "YOU" or U.Name(tgt) or "")
 		if U.IsPlayer(tgt) then
 			w.label:SetTextColor(ns:ClassColor(U.Class(tgt)))
 		else
@@ -485,18 +485,6 @@ function Row:UpdateTargets()
 	else
 		w.icon:Hide()
 		w.label:SetText("")
-	end
-	local count = 0
-	local first, last = 1, 5
-	if not self.enemy then first, last = 6, 10 end
-	for i = first, last do
-		if targetsNow[GROUP[i]] == self.unit then count = count + 1 end
-	end
-	if count > 0 then
-		w.badgeText:SetText(count)
-		w.badge:Show()
-	else
-		w.badge:Hide()
 	end
 end
 
@@ -527,7 +515,7 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 	local f = SecureUnit(holder, unit, ROW_W, 40, enemy and "focus" or nil)
 	f.mirror, f.enemy = mirror, enemy
 	for k, v in pairs(Row) do f[k] = v end
-	f:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -(index - 1) * ROW_STRIDE)
+	f:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -(index - 1) * ROW_STRIDE - CAST_TOP)
 
 	f.classIcon = ns:CreateIcon(f, 40, 18)
 	f.classIcon:Show()
@@ -559,10 +547,12 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 	f:Place(f.trinket, 252, 0, 40, 40)
 	f.trinket:Set(ns.trinketIcon)
 
-	-- your own row has no cast bar: your cast shows on the main cast bar in the middle
+	-- top line, above the frame (power, pet and cooldowns are below it): who this unit targets
+	-- on the left (made further down), the cast bar with its spell icon on the right, ending at
+	-- the frame's right edge. Your own row has no cast bar: yours is the main one in the middle
 	if unit ~= "player" then
-		f.castbar = ns:CreateCastbar(f, 248, 14, { iconSize = 0, fontSize = 12, lock = false })
-		f:Place(f.castbar, 0, 62, 248, 14)
+		f.castbar = ns:CreateCastbar(f, ROW_W - TGT_W - 4, 14, { iconSize = 14, fontSize = 12, lock = false })
+		f:Place(f.castbar, TGT_W + 4, -CAST_TOP, ROW_W - TGT_W - 4, 14)
 		f.castbar:SetUnit(unit)
 	end
 
@@ -591,25 +581,15 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 
 	if enemy then f.ring = CreateRing(f, 2) end
 
-	-- who this unit is targeting + how many of the other team target it (right of the pet bar)
+	-- who this unit is targeting (their icon + name / YOU): top line, left of the cast bar
 	local w = CreateFrame("Frame", nil, f)
-	f:Place(w, 188, 44, 60, 14)
+	f:Place(w, 0, -CAST_TOP, TGT_W, 14)
 	w.icon = ns:CreateIcon(w, 14)
 	w.icon:SetPoint("LEFT", w, "LEFT", 0, 0)
 	w.label = ns:CreateText(w, 11, true, "LEFT")
 	w.label:SetPoint("LEFT", w.icon, "RIGHT", 4, 0)
-	w.label:SetWidth(26)
+	w.label:SetWidth(TGT_W - 18) -- one line, fixed width: a long name ends in "..."
 	w.label:SetHeight(14)
-	w.badge = CreateFrame("Frame", nil, w)
-	w.badge:SetSize(14, 14)
-	w.badge:SetPoint("RIGHT", w, "RIGHT", 0, 0)
-	ns:Skin(w.badge)
-	local bc = enemy and colors.kick or colors.danger
-	w.badge.fill:SetTexture(bc[1], bc[2], bc[3], 1)
-	w.badgeText = ns:CreateText(w.badge, 11, true, "CENTER")
-	w.badgeText:SetPoint("CENTER", 0, 0)
-	w.badgeText:SetTextColor(enemy and 0 or 1, enemy and 0 or 1, enemy and 0 or 1)
-	w.badge:Hide()
 	f.whoFrame = w
 
 	-- Pet: smaller bar under the owner, on the class-icon side of the health bar

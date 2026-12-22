@@ -211,8 +211,9 @@ ns:Listen("LOGIN", function()
 
 	holder = CreateFrame("Frame", nil, ns.root)
 	holder:SetSize(W, 24)
-	-- right above your own row on the left (your class icon + health bar)
-	ns:Mover("resources", "CLASS RESOURCES", holder, "TOPLEFT", "TOPLEFT", 180, -288)
+	-- right above your own row on the left (your class icon + health bar; your row has no cast
+	-- bar, so this sits in the space other rows use for theirs)
+	ns:Mover("resources", "CLASS RESOURCES", holder, "TOPLEFT", "TOPLEFT", 180, -306)
 
 	if mode == "runes" then
 		BuildRunes()
