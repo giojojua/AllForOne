@@ -217,8 +217,8 @@ end
 ----------------------------------------------------------------------
 local ROW_W, ROW_STRIDE = 292, 92 -- row: top line (target | cast bar, 14px, 4px gap), 40px bars, pet
 local CAST_TOP = 18 -- the cast bar sits this far above the bars; rows start that much lower
-local TGT_W = 40 -- top line: who it targets, as wide as the class icon under it (14px icon + 22px name);
--- the cast bar starts where the health bar does (44px) and runs to the right edge
+local TGT_W = 40 -- top line: who it targets, as wide as the class icon under it (14px icon + 22px name)
+local BAR_X, BAR_W = 44, 204 -- the health bar's span: the cast bar above and the pet bar below use it too
 local Row = {}
 
 function Row:Place(child, x, y, w, h)
@@ -548,11 +548,11 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 	f.trinket:Set(ns.trinketIcon)
 
 	-- top line, above the frame (power, pet and cooldowns are below it): who this unit targets
-	-- on the left (made further down), the cast bar with its spell icon on the right, ending at
-	-- the frame's right edge. Your own row has no cast bar: yours is the main one in the middle
+	-- on the left (made further down), the cast bar with its spell icon right above the health
+	-- bar, exactly as wide. Your own row has no cast bar: yours is the main one in the middle
 	if unit ~= "player" then
-		f.castbar = ns:CreateCastbar(f, ROW_W - TGT_W - 4, 14, { iconSize = 14, fontSize = 12, lock = false })
-		f:Place(f.castbar, TGT_W + 4, -CAST_TOP, ROW_W - TGT_W - 4, 14)
+		f.castbar = ns:CreateCastbar(f, BAR_W, 14, { iconSize = 14, fontSize = 12, lock = false })
+		f:Place(f.castbar, BAR_X, -CAST_TOP, BAR_W, 14)
 		f.castbar:SetUnit(unit)
 	end
 
@@ -594,12 +594,11 @@ local function CreateRow(unit, petUnit, enemy, index, holder)
 
 	-- Pet: smaller bar under the owner, on the class-icon side of the health bar
 	if petUnit then
-		-- pet bar: from where the owner's health bar starts to the frame's right edge (who the unit
-		-- targets moved to the top line, so the whole width is free); its icon sits under the class icon
-		local PET_W = ROW_W - 44
-		local p = SecureUnit(f, petUnit, PET_W, 14, enemy and "focus" or nil)
-		f:Place(p, 44, 44, PET_W, 14)
-		p.bar = ns:CreateBar(p, PET_W, 14)
+		-- pet bar: right under the owner's power bar, exactly as wide as the health bar; its icon
+		-- sits under the class icon
+		local p = SecureUnit(f, petUnit, BAR_W, 14, enemy and "focus" or nil)
+		f:Place(p, BAR_X, 44, BAR_W, 14)
+		p.bar = ns:CreateBar(p, BAR_W, 14)
 		p.bar:SetAllPoints(p)
 		p.name = ns:CreateText(p.bar, 11, true, "LEFT")
 		p.name:SetPoint("LEFT", 6, 0)
