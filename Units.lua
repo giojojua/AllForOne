@@ -217,7 +217,8 @@ end
 ----------------------------------------------------------------------
 local ROW_W, ROW_STRIDE = 292, 92 -- row: top line (target | cast bar, 14px, 4px gap), 40px bars, pet
 local CAST_TOP = 18 -- the cast bar sits this far above the bars; rows start that much lower
-local TGT_W = 46 -- top line: who it targets (14px icon + 28px name), then the cast bar to the right edge
+local TGT_W = 40 -- top line: who it targets, as wide as the class icon under it (14px icon + 22px name);
+-- the cast bar starts where the health bar does (44px) and runs to the right edge
 local Row = {}
 
 function Row:Place(child, x, y, w, h)
