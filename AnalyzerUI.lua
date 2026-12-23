@@ -101,7 +101,8 @@ end
 
 ----------------------------------------------------------------------
 -- Report: the result, who died first and why, then one line per thing that happened
--- (time · who · what): every tracked cooldown of both teams, trinkets, deaths with their
+-- (time · who · what): every tracked cooldown of both teams, hard crowd control landing on
+-- anyone (with how long it lasted), trinkets, deaths with their
 -- last 10 seconds, and big mistakes in orange.
 ----------------------------------------------------------------------
 local ICON_WARN = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:15:15|t "
@@ -112,7 +113,7 @@ local function Icon(tex)
 end
 local function SpellIcon(l)
 	if l.k == "trinket" then return ns.trinketIcon end
-	local r = l.spell and ((l.class and ns.CD[l.class .. ":" .. l.spell]) or ns.Racial[l.spell])
+	local r = l.spell and ((l.class and ns.CD[l.class .. ":" .. l.spell]) or ns.Racial[l.spell] or ns.CC[l.spell])
 	return r and r.icon
 end
 local function WhoText(l)
@@ -510,7 +511,9 @@ function A:Sample()
 		},
 		lines = {
 			P({ t = 0, k = "gates" }),
+			P({ t = 3, k = "cc", who = "Shade", class = "ROGUE", spell = N(51724, "Sap"), on = "Valor", res = "broken after 4.2s" }),
 			P({ t = 14, k = "cd", who = "Vex", class = "ROGUE", spell = N(1766, "Kick"), on = "Lumen", res = "interrupted " .. N(48071, "Flash Heal") }),
+			P({ t = 19, k = "cc", who = "Vex", class = "ROGUE", spell = N(1833, "Cheap Shot"), on = "Lumen", res = "4.0s" }),
 			P({ t = 21, k = "cd", who = "Vex", class = "ROGUE", spell = N(51713, "Shadow Dance") }),
 			P({ t = 22, k = "cd", who = me, class = myClass, me = true, spell = c1, pct = 78 }),
 			P({ t = 29, k = "cd", who = "Lumen", class = "PRIEST", spell = N(33206, "Pain Suppression"), on = "you", pct = 34 }),
@@ -520,6 +523,7 @@ function A:Sample()
 			P({ t = 64, k = "cd", who = me, class = myClass, me = true, spell = c3, pct = 92, warn = true, res = "little damage coming in" }),
 			P({ t = 77, k = "cd", who = "Vex", class = "ROGUE", spell = N(31224, "Cloak of Shadows"), pct = 41 }),
 			P({ t = 96, k = "cd", who = "Shade", class = "ROGUE", spell = N(1766, "Kick"), on = "Valor", res = "interrupted " .. N(48782, "Holy Light") }),
+			P({ t = 100, k = "cd", who = "Shade", class = "ROGUE", spell = N(2094, "Blind"), on = "Grimtusk", res = "10.0s" }),
 			P({ t = 112, k = "warn", me = true, text = N(118, "Polymorph") .. " on Valor: immune" }),
 			P({ t = 120, k = "trinket", who = "Grimtusk", class = "WARRIOR", res = N(6215, "Fear") }),
 			P({ t = 151, k = "warn", me = true, text = "Sat in " .. N(6215, "Fear") .. " (8s) with trinket ready while Lumen was at 21%" }),
