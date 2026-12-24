@@ -7,6 +7,8 @@
 --     with the spell's icon, cooldown and range color, and the slot's keybind runs the macro.
 --     Bar 1 works like normal macros: placed while in Cat Form / a stance, it belongs to that
 --     form's page; placed in caster form, to the normal page (and bar page 1-6 you're on).
+--     Like the game's bars, each talent spec has its own: placed in one spec, a macro's button
+--     isn't there in the other (its key of its own works in both).
 --   * on a key of its own.
 -- A macro can sit on as many buttons as you like, like normal macros.
 -- Kept per character. Changes apply right away, or right after combat.
@@ -61,7 +63,29 @@ local function Places(m)
 	return m.places
 end
 
--- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)"
+-- the talent spec showing now (1 / 2), and whether a place belongs to it. Places saved before
+-- specs were kept (no spec) belong to the spec you were in at the next login.
+local function Spec() return ns:TalentGroup() end
+local function InSpec(place) return place.spec == nil or place.spec == Spec() end
+local function DualSpec() return (GetNumTalentGroups and GetNumTalentGroups() or 1) > 1 end
+-- a spec's name: its talent tree with the most points ("Feral Combat"), or "spec 2" when both
+-- specs are the same tree or talents aren't known
+local function SpecName(group)
+	local function Top(g)
+		local best, bestPts = nil, 0
+		for i = 1, (GetNumTalentTabs and GetNumTalentTabs(false, false) or 0) do
+			local name, _, pts = GetTalentTabInfo(i, false, false, g)
+			if name and pts and pts > bestPts then best, bestPts = name, pts end
+		end
+		return best
+	end
+	local mine, other = Top(group), Top(group == 1 and 2 or 1)
+	if mine and mine ~= other then return mine end
+	return "spec " .. group
+end
+
+-- "Bar 2, button 5" / "Bar 1, button 3 (Cat Form)" / "Bar 1, button 3 (page 2)", and with two
+-- specs, the other spec's places say so: "Bar 2, button 5 (Restoration)"
 local function SlotLabel(m, everyForm)
 	local bar, n = SlotInfo(m and m.slot)
 	if not bar then return end
@@ -75,12 +99,14 @@ local function SlotLabel(m, everyForm)
 			text = text .. " (page " .. m.page .. ")"
 		end
 	end
+	if m.spec and m.spec ~= Spec() and DualSpec() then text = text .. " (" .. SpecName(m.spec) .. ")" end
 	return text
 end
 
--- same button of the same page?
+-- same button of the same page, in the same spec?
 local function SamePlace(a, b)
 	return a.slot ~= nil and a.slot == b.slot and a.bonus == b.bonus and (a.page or 1) == (b.page or 1)
+		and (a.spec == nil or b.spec == nil or a.spec == b.spec)
 end
 
 -- bar 1: when this macro's page is the one showing. Never in a vehicle or while mind
@@ -481,17 +507,20 @@ local function ApplyAll()
 		runners[i].macro = nil
 		runners[i]:SetAttribute("macrotext", "")
 	end
-	-- one button for every bar place of every macro
+	-- one button for every bar place of every macro, in the spec showing now (the other spec's
+	-- slots keep the game's own buttons and keys)
 	local k = 0
 	for _, m in ipairs(list) do
 		for _, place in ipairs(Places(m)) do
-			k = k + 1
-			local b = GetButton(k)
-			b.macro, b.place, b.labelFor, b.cdStart, b.cdEnable = m, place, nil, nil, nil
-			b:SetAlpha(1)
-			b.dragHidden = nil
-			b:SetAttribute("macrotext", m.body or "")
-			Place(b, place)
+			if InSpec(place) then
+				k = k + 1
+				local b = GetButton(k)
+				b.macro, b.place, b.labelFor, b.cdStart, b.cdEnable = m, place, nil, nil, nil
+				b:SetAlpha(1)
+				b.dragHidden = nil
+				b:SetAttribute("macrotext", m.body or "")
+				Place(b, place)
+			end
 		end
 	end
 	for j = k + 1, #buttons do
@@ -510,6 +539,32 @@ end
 ns.ApplyExtraMacros = Apply
 
 ns:Listen("LOGIN", Apply)
+
+-- places saved before specs were kept get one: the spec you're in once talents are known after
+-- login, or, if you swap first, the spec you swapped away from
+local function GiveSpec(group)
+	if not ns.db or not group then return end
+	for _, m in ipairs(List()) do
+		for _, place in ipairs(Places(m)) do
+			if place.spec == nil then place.spec = group end
+		end
+	end
+end
+local sorted
+local function SortOld()
+	if sorted or not ns.db or not ns:TopTree() then return end -- talents not known yet
+	sorted = true
+	GiveSpec(Spec())
+end
+ns:Listen("LOGIN", SortOld) -- after a /reload talents are already known
+ns:On("PLAYER_TALENT_UPDATE", SortOld)
+-- you switched specs (never in combat): that spec's macros on its bars
+ns:On("ACTIVE_TALENT_GROUP_CHANGED", function(_, _, previous)
+	if not ns.db then return end
+	if not sorted then sorted = true; GiveSpec(previous) end
+	Apply()
+	if ns.RefreshMacroWindow then ns.RefreshMacroWindow() end
+end)
 -- you changed your keybinds: bar slots follow (but not for our own binding changes)
 local lastKeys
 local function KeySignature()
@@ -633,7 +688,7 @@ end
 -- (another extra macro: on our drag icon; a spell, item or normal macro: on the game cursor).
 local function PlaceOn(m, slotName, paged, moving)
 	if not m or not slotName then return end
-	local place = { slot = slotName }
+	local place = { slot = slotName, spec = Spec() }
 	if paged then
 		local offset = GetBonusBarOffset and GetBonusBarOffset() or 0
 		if offset > 0 then
@@ -950,7 +1005,9 @@ local function StartPicking()
 	for _, other in ipairs(List()) do
 		for _, place in ipairs(Places(other)) do
 			local bar = SlotInfo(place.slot)
-			if not (bar and bar.paged) or (place.bonus == here.bonus and (place.page or 1) == (here.page or 1)) then
+			if not InSpec(place) then
+				-- the other spec's: its bars aren't showing
+			elseif not (bar and bar.paged) or (place.bonus == here.bonus and (place.page or 1) == (here.page or 1)) then
 				taken[place.slot] = true
 			end
 		end
@@ -1387,6 +1444,10 @@ Refresh = function()
 	where[#where + 1] = m.key and ("key " .. m.key) or "no key of its own"
 	win.every.text:SetText(m.everyForm and "BAR 1 IN EVERY FORM: ON" or "BAR 1 IN EVERY FORM: OFF  (follows your form, like normal macros)")
 	win.where:SetText(table.concat(where, "  ·  "))
+end
+-- the window shows the spec you're in (after a spec swap)
+function ns.RefreshMacroWindow()
+	if win and win:IsShown() then Refresh() end
 end
 
 ----------------------------------------------------------------------
