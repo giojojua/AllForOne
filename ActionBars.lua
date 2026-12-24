@@ -3,6 +3,7 @@
 --   3 rows bottom-center: bar 1 (main) at the bottom, bar 2 (bottom-left) above it, bar 3 (bottom-right) on top
 --   2 columns bottom-right above the bags: right bar (inner), right bar 2 (outer)
 --   above the 3 rows: stance/forms/auras in the left corner, pet bar in the right corner
+--   (shamans: the totem bar in the left corner, the empty stance spot just above it)
 -- Every bar is movable and resizable with /afo unlock.
 local _, ns = ...
 local media = ns.media
@@ -367,10 +368,21 @@ local function AnchorPetBar()
 	end
 end
 
+-- Shaman totem bar (Call of the Elements, the 4 totem slots, Totemic Recall): Blizzard keeps it
+-- inside the default bar we hide, so it's moved into a spot of its own, as Blizzard builds it
+local function AnchorTotemBar()
+	local f, h = MultiCastActionBarFrame, holders.AFOTotemBar
+	if not (f and h) then return end
+	if f:GetParent() ~= h then f:SetParent(h) end
+	f:ClearAllPoints()
+	f:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, 0)
+end
+
 local function DoReanchor()
 	AnchorSmallBar("ShapeshiftButton", 10, holders.AFOStanceBar)
 	AnchorSmallBar("PossessButton", 2, holders.AFOStanceBar)
 	AnchorPetBar()
+	AnchorTotemBar()
 end
 -- one shared function: during combat it's queued once, not once per Blizzard update
 local function Reanchor()
@@ -424,8 +436,19 @@ local function Build()
 	-- above the top row: stance bar in the left corner, pet bar in the right corner
 	local smallW = 10 * 33 - 3
 	local above = 108 + BTN + 5
-	local stance = Holder("AFOStanceBar", "STANCES / FORMS", smallW, 30, "BOTTOM", -(rowW - smallW) / 2, above)
+	-- shamans have no stances: their totem bar takes that corner (where Blizzard puts it too)
+	-- and the empty stance spot sits just above it, so the two don't overlap in /afo unlock
+	local shaman = select(2, UnitClass("player")) == "SHAMAN" and MultiCastActionBarFrame ~= nil
+	local stance = Holder("AFOStanceBar", "STANCES / FORMS", smallW, 30, "BOTTOM", -(rowW - smallW) / 2,
+		shaman and above + 44 or above)
 	local pet = Holder("AFOPetBar", "PET BAR", smallW, 30, "BOTTOM", (rowW - smallW) / 2, above)
+	if shaman then
+		local f = MultiCastActionBarFrame
+		local w, h = f:GetWidth(), f:GetHeight()
+		w, h = (w and w > 30) and w or 230, (h and h > 20) and h or 38
+		-- left edge in line with the bars' left edge
+		Holder("AFOTotemBar", "TOTEM BAR", w, h, "BOTTOM", -(rowW - w) / 2, above)
+	end
 
 	-- 1. main bar buttons out of the Blizzard bar, then hide the Blizzard bar
 	Step(function() Row("ActionButton", main, false, true) end)
@@ -439,6 +462,14 @@ local function Build()
 		ShapeshiftBarFrame:SetParent(stance)
 		if PossessBarFrame then PossessBarFrame:SetParent(stance) end
 		PetActionBarFrame:SetParent(pet)
+	end)
+	-- the totem bar, before the default bar (its parent) is hidden; no slide in / out, so it
+	-- stays where it's put (it shows / hides itself when you have totems)
+	Step(function()
+		if not holders.AFOTotemBar then return end
+		AnchorTotemBar()
+		MultiCastActionBarFrame:SetScript("OnUpdate", nil)
+		if HasMultiCastActionBar and HasMultiCastActionBar() then MultiCastActionBarFrame:Show() end
 	end)
 	Step(HideBlizzardBar)
 
@@ -483,13 +514,18 @@ local function Build()
 	Step(function()
 		if UIPARENT_MANAGED_FRAME_POSITIONS then
 			for _, n in ipairs({ "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft",
-				"ShapeshiftBarFrame", "PossessBarFrame", "PetActionBarFrame", "MainMenuBar" }) do
+				"ShapeshiftBarFrame", "PossessBarFrame", "PetActionBarFrame", "MainMenuBar", "MultiCastActionBarFrame" }) do
 				UIPARENT_MANAGED_FRAME_POSITIONS[n] = nil
 			end
 		end
 		hooksecurefunc("UIParent_ManageFramePositions", Reanchor)
 		if ShapeshiftBar_Update then hooksecurefunc("ShapeshiftBar_Update", Reanchor) end
 		if PetActionBar_Update then hooksecurefunc("PetActionBar_Update", Reanchor) end
+		if holders.AFOTotemBar then
+			for _, fn in ipairs({ "MultiCastActionBarFrame_Update", "ShowMultiCastActionBar" }) do
+				if _G[fn] then hooksecurefunc(fn, Reanchor) end
+			end
+		end
 	end)
 	Step(Reanchor)
 
