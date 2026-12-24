@@ -551,11 +551,13 @@ local function GiveSpec(group)
 	end
 end
 local sorted
-ns:On("PLAYER_TALENT_UPDATE", function()
+local function SortOld()
 	if sorted or not ns.db or not ns:TopTree() then return end -- talents not known yet
 	sorted = true
 	GiveSpec(Spec())
-end)
+end
+ns:Listen("LOGIN", SortOld) -- after a /reload talents are already known
+ns:On("PLAYER_TALENT_UPDATE", SortOld)
 -- you switched specs (never in combat): that spec's macros on its bars
 ns:On("ACTIVE_TALENT_GROUP_CHANGED", function(_, _, previous)
 	if not ns.db then return end
