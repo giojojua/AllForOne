@@ -63,7 +63,7 @@ Every arena you play is recorded from the combat log. When the match ends a smal
   - died with your trinket or a life-saving defensive ready
   - big defensive used above 70% health with little damage coming in
   - your interrupts that missed: dodged / parried / immune, or no cast to stop
-  - your crowd control immune, reflected or grounded, at a quarter duration, broken early by your team, or overlapping a teammate's (slows / snares and Deep Freeze on a stun-immune target never count)
+  - your crowd control immune, reflected or grounded, broken early by your team, or overlapping a teammate's (slows / snares and Deep Freeze on a stun-immune target never count)
 
 Matches saved before this report show their old short timeline and their big mistakes.
 
