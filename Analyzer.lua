@@ -19,7 +19,8 @@ local INTERRUPTS = { 1766, 6552, 72, 2139, 57994, 47528, 19647 } -- Kick, Pummel
 -- and Spell Lock. A kick that lands one of these on a target that wasn't casting is a silence, not a miss.
 local KICK_SILENCES = { 18469, 55021, 18425, 18498, 24259 }
 -- Crowd control you aim at one target on purpose. Only these count for the CC mistakes
--- (immune, reflected, grounded, quarter duration, overlap, broken). Not on the list:
+-- (immune, reflected, grounded, overlap, broken). Landing one at a quarter duration (diminishing
+-- returns) isn't a mistake: it's often the right call. Not on the list:
 -- roots, silences, disarms, area CC that also hits an immune player next to the real target
 -- (Psychic Scream, Howl, Intimidating Shout, Dragon's Breath, Shockwave, War Stomp, Frost Nova),
 -- talent procs (Impact, Improved Hamstring, Frostbite...), and charge/intercept stuns.
@@ -504,7 +505,7 @@ local function Begin()
 		enemies = {}, enemyByGUID = {}, teamInfo = {}, teamSeen = {},
 		notes = {}, lines = {}, lastLine = {}, deaths = {},
 		cc = { onMe = {}, onMeTime = 0, bySource = {}, mine = 0, mineTime = 0, wasted = 0, immune = 0, reflected = 0,
-			grounded = 0, quarter = 0, broken = 0, overlap = 0 },
+			grounded = 0, broken = 0, overlap = 0 },
 		trinket = { uses = {}, held = {} },
 		defs = { used = {}, early = {} },
 		kicks = { cast = 0, landed = 0, missed = 0, silenced = 0, silenceTalent = hasSilenceTalent, onHeal = 0, onCC = 0, onDamage = 0, reaction = {}, taken = 0, takenIntoReady = 0, lockedSchools = {} },
@@ -645,12 +646,6 @@ local function OnCC(event, src, srcName, dst, dstName, spell)
 						Warn(format("%s on %s overlapped %s's %s", spell, NameOnly(dstName) or "?", NameOnly(o.name) or "a teammate", other), now)
 						break
 					end
-				end
-				-- landed at a quarter of its duration (diminishing returns)
-				local s = ns.dr[dst] and ns.dr[dst][cc.cat]
-				if s and s.count == 3 and ns.drCategories[cc.cat] then
-					M.cc.quarter = M.cc.quarter + 1
-					Warn(format("%s on %s at a quarter duration (diminishing returns)", spell, NameOnly(dstName) or "?"), now)
 				end
 				M.myCCOn[dst .. spell] = now
 			end
@@ -1152,7 +1147,6 @@ function A:Analyze(m)
 		if m.cc.grounded > 0 then parts[#parts + 1] = m.cc.grounded .. " grounded" end
 		Add("cc_wasted", format("%d of your crowd controls were wasted: %s", m.cc.wasted, table.concat(parts, ", ")), 2)
 	end
-	if m.cc.quarter >= 2 then Add("cc_quarter", format("%d crowd controls landed at a quarter of their duration (diminishing returns)", m.cc.quarter), 1) end
 	if m.cc.broken >= 1 then Add("cc_broken", format("Your team broke your crowd control early %d time%s", m.cc.broken, m.cc.broken > 1 and "s" or ""), 2) end
 	if m.cc.overlap >= 2 then Add("cc_overlap", format("You overlapped a teammate's crowd control %d times (wastes both, stacks diminishing returns)", m.cc.overlap), 1) end
 	-- range

@@ -9,8 +9,9 @@ local win, popup
 local selected -- match shown in the report
 
 -- old saved matches (before the line-by-line report): which of their notes are big mistakes
+-- (not cc_quarter: a crowd control at a quarter duration isn't a mistake)
 local SHOWN_NOTES = { died_trinket = true, died_def = true, trinket_early = true, trinket_held = true,
-	def_early = true, kick_missed = true, cc_wasted = true, cc_quarter = true, cc_broken = true, cc_overlap = true }
+	def_early = true, kick_missed = true, cc_wasted = true, cc_broken = true, cc_overlap = true }
 
 local function ClassHex(class)
 	local r, g, b = ns:ClassColor(class)
