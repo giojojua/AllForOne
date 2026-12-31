@@ -400,6 +400,9 @@ end)
 ----------------------------------------------------------------------
 local bindOwner = CreateFrame("Frame")
 local bindGuard = 0
+-- the button a key clicks: with "Cast on key press" on, a key-down button that clicks this one
+-- (KeyPress.lua), so extra macros act on key press like the bars
+local function KeyTarget(name) return ns.KeyDownTarget and ns.KeyDownTarget(name) or name end
 
 local function ApplyBindings()
 	bindGuard = GetTime()
@@ -409,13 +412,15 @@ local function ApplyBindings()
 		local bar = b.place and SlotInfo(b.place.slot)
 		if bar and not bar.paged then
 			for _, key in ipairs(SlotKeys(b.place.slot)) do
-				SetOverrideBindingClick(bindOwner, true, key, b:GetName(), "LeftButton")
+				SetOverrideBindingClick(bindOwner, true, key, KeyTarget(b:GetName()), "LeftButton")
 			end
 		end
 	end
 	-- a macro's own key
 	for i, m in ipairs(List()) do
-		if m.key and m.key ~= "" then SetOverrideBindingClick(bindOwner, true, m.key, "AFOExtraMacro" .. i, "LeftButton") end
+		if m.key and m.key ~= "" then
+			SetOverrideBindingClick(bindOwner, true, m.key, KeyTarget("AFOExtraMacro" .. i), "LeftButton")
+		end
 	end
 end
 
@@ -468,6 +473,7 @@ local function PlacePaged(b, m, n)
 	ClearOverrideBindings(binder)
 	local keys = SlotKeys(m.slot)
 	for i = 1, 8 do binder:SetAttribute("key" .. i, keys[i]) end
+	binder:SetAttribute("button", KeyTarget(b:GetName()))
 	binder:SetAttribute("state-page", "init") -- so the driver below always applies its state
 	RegisterStateDriver(binder, "page", PageCondition(m, "on", "off", every))
 end

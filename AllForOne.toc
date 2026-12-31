@@ -23,6 +23,7 @@ Analyzer.lua
 AnalyzerUI.lua
 Nameplates.lua
 ActionBars.lua
+KeyPress.lua
 HUD.lua
 Macros.lua
 Battleground.lua
